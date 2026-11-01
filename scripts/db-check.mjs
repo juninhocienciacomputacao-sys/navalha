@@ -347,6 +347,23 @@ await check('horário cancelado libera o limite', async () => {
   await limit(false);
 });
 
+await check('cliente não desmarca depois do prazo da barbearia', async () => {
+  await limit(false);
+  const win = (cfg) => db.exec(`insert into shop_features (shop_id, key, enabled, config) values ('${SHOP}', 'cancel_window', true, '${JSON.stringify(cfg)}')
+    on conflict (shop_id, key) do update set enabled = true, config = excluded.config`);
+  await win({ hours: 72 });
+  await as(novo, async () => {
+    const r = await bookWith(RAFA, atT(2, '10:00'));   // daqui a uns 2 dias: dentro das 72 horas
+    await expectMsg(/cancel_too_late/, () => db.query('select cancel_my_appointment($1)', [r.rows[0].id]));
+  });
+  await win({ hours: 2 });
+  await as(novo, async () => {
+    const r = await bookWith(RAFA, atT(3, '10:00'));
+    await db.query('select cancel_my_appointment($1)', [r.rows[0].id]);
+  });
+  await db.exec(`delete from shop_features where shop_id = '${SHOP}' and key = 'cancel_window'`);
+});
+
 const PLAN = '50000000-0000-0000-0000-000000000002';
 const priceOf = async (barber, t) => {
   const r = await bookWith(barber, t);

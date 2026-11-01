@@ -693,6 +693,31 @@ begin
   return new;
 end $$;
 
+create or replace function cancel_my_appointment(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_appt appointments%rowtype;
+  v_on boolean;
+  v_cfg jsonb;
+  v_hours int := 2;
+begin
+  select * into v_appt from appointments
+  where id = p_id and client_id in (select my_client_ids()) and starts_at > now()
+    and status in ('pending', 'confirmed');
+  if not found then raise exception 'cannot_cancel'; end if;
+
+  select enabled, config into v_on, v_cfg from shop_features where shop_id = v_appt.shop_id and key = 'cancel_window';
+  if not found then v_on := true; end if;
+  if v_cfg ? 'hours' and coalesce(v_cfg->>'hours', '') ~ '^[0-9]+(\.[0-9]+)?$' then
+    v_hours := least(72, greatest(0, round((v_cfg->>'hours')::numeric)::int));
+  end if;
+  if v_on and now() > v_appt.starts_at - make_interval(hours => v_hours) then
+    raise exception 'cancel_too_late';
+  end if;
+
+  update appointments set status = 'cancelled' where id = v_appt.id;
+end $$;
+
 drop policy if exists owner_write on shops;
 create policy owner_write on shops for update using (can_section(id, 'recursos'));
 
@@ -713,6 +738,9 @@ create policy staff_update on style_looks for update using (can_section(shop_id,
 
 drop policy if exists staff_delete on style_looks;
 create policy staff_delete on style_looks for delete using (can_section(shop_id, 'servicos'));
+
+drop policy if exists public_client_flags on shop_features;
+create policy public_client_flags on shop_features for select using (key in ('rebook', 'booking_limit', 'cancel_window'));
 
 revoke all on function book_appointment(uuid, uuid, uuid, timestamptz, text, text) from public;
 
@@ -785,6 +813,10 @@ revoke all on function book_appointment(uuid, uuid, uuid, timestamptz, text, tex
 grant execute on function book_appointment(uuid, uuid, uuid, timestamptz, text, text) to authenticated;
 
 revoke all on function insert_default_style_looks(uuid) from public;
+
+revoke all on function cancel_my_appointment(uuid) from public, anon;
+
+grant execute on function cancel_my_appointment(uuid) to authenticated;
 
 do $$
 begin

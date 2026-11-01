@@ -1414,6 +1414,7 @@ create table if not exists style_looks (
   description jsonb,
   art text check (art is null or art ~ '^[a-z0-9-]{1,60}$'),         -- desenho padrão: public/galeria/<art>.svg
   photo text check (photo is null or (length(photo) <= 400000 and photo ~ '^data:image/(jpeg|png|webp);base64,')), -- foto enviada pelo dono
+  has_photo boolean generated always as (photo is not null) stored, -- a lista lê só isto; a foto vem à parte, com cache
   service_id uuid references services(id) on delete set null,       -- serviço para agendar este modelo
   sort int not null default 0,
   updated_at timestamptz not null default now()
@@ -1505,6 +1506,43 @@ begin
     perform insert_default_style_looks(s);
   end loop;
 end $$;
+
+-- ===== 0016_cancel_window.sql =====
+-- Prazo para o cliente desmarcar pelo app (Recursos → "Prazo para desmarcar").
+-- O dono escolhe até quantas horas antes o cliente pode desmarcar. Padrão: ligado, 2 horas.
+-- Pode rodar mais de uma vez.
+
+-- o app do cliente lê o prazo para avisar antes de tentar
+drop policy if exists public_client_flags on shop_features;
+create policy public_client_flags on shop_features for select using (key in ('rebook', 'booking_limit', 'cancel_window'));
+
+create or replace function cancel_my_appointment(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_appt appointments%rowtype;
+  v_on boolean;
+  v_cfg jsonb;
+  v_hours int := 2;
+begin
+  select * into v_appt from appointments
+  where id = p_id and client_id in (select my_client_ids()) and starts_at > now()
+    and status in ('pending', 'confirmed');
+  if not found then raise exception 'cannot_cancel'; end if;
+
+  select enabled, config into v_on, v_cfg from shop_features where shop_id = v_appt.shop_id and key = 'cancel_window';
+  if not found then v_on := true; end if;
+  if v_cfg ? 'hours' and coalesce(v_cfg->>'hours', '') ~ '^[0-9]+(\.[0-9]+)?$' then
+    v_hours := least(72, greatest(0, round((v_cfg->>'hours')::numeric)::int));
+  end if;
+  if v_on and now() > v_appt.starts_at - make_interval(hours => v_hours) then
+    raise exception 'cancel_too_late';
+  end if;
+
+  update appointments set status = 'cancelled' where id = v_appt.id;
+end $$;
+
+revoke all on function cancel_my_appointment(uuid) from public, anon;
+grant execute on function cancel_my_appointment(uuid) to authenticated;
 
 notify pgrst, 'reload schema';
 

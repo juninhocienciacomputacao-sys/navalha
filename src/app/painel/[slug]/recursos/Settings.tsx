@@ -18,6 +18,7 @@ function numberPresets(f: Extract<FieldDef, { type: "number" }>, currency: strin
   const pool = f.prefix === "money" ? priceSteps(currency, "service").slice(0, 10)
     : f.suffix?.startsWith("%") ? PERCENT_STEPS
     : f.suffix === "dias" ? DAY_STEPS
+    : f.suffix === "horas antes" ? [1, 2, 3, 4, 6, 12, 24, 48]
     : [1, 2, 3, 4, 5, 6, 8, 10];
   return pool.filter((n) => n >= f.min && n <= f.max);
 }
@@ -136,7 +137,7 @@ function FeatureCard({ slug, def, state, canEdit, currency, lang }: {
                 <Choice size="sm" name={f.label} value={String(cfg[f.key])} onChange={(v) => setCfg({ ...cfg, [f.key]: v })} options={f.options} />
               ) : (() => {
                 const steps = numberPresets(f, currency);
-                const fmt = (n: number) => f.prefix === "money" ? formatMoney(n, currency, lang) : `${n}${f.suffix ? (f.suffix.startsWith("%") ? f.suffix : ` ${f.suffix}`) : ""}`;
+                const fmt = (n: number) => f.prefix === "money" ? formatMoney(n, currency, lang) : f.suffix === "horas antes" && n === 1 ? "1 hora antes" : `${n}${f.suffix ? (f.suffix.startsWith("%") ? f.suffix : ` ${f.suffix}`) : ""}`;
                 return <PresetNumber name={f.label} presets={steps} value={Number(cfg[f.key] ?? f.min)} min={f.min} max={f.max}
                   step={f.prefix === "money" ? moneyStep(steps) : 1} format={fmt} onChange={(v) => setCfg({ ...cfg, [f.key]: v ?? f.min })} />;
               })()}
