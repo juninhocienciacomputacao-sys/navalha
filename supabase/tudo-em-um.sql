@@ -1411,11 +1411,15 @@ create table if not exists style_looks (
   description jsonb,
   art text check (art is null or art ~ '^[a-z0-9-]{1,60}$'),         -- desenho padrão: public/galeria/<art>.svg
   photo text check (photo is null or (length(photo) <= 400000 and photo ~ '^data:image/(jpeg|png|webp);base64,')), -- foto enviada pelo dono
+  has_photo boolean generated always as (photo is not null) stored, -- a lista lê só isto; a foto vem à parte, com cache
   service_id uuid references services(id) on delete set null,       -- serviço para agendar este modelo
   sort int not null default 0,
   updated_at timestamptz not null default now()
 );
 create index if not exists style_looks_shop on style_looks (shop_id, kind, sort);
+
+-- Projetos novos do Supabase podem não liberar tabelas novas para a API sozinhos: libera aqui (as regras abaixo continuam valendo).
+grant select, insert, update, delete on style_looks to anon, authenticated;
 
 -- O app do cliente mostra a galeria até para quem ainda não entrou. Quem mexe é quem pode abrir Serviços.
 alter table style_looks enable row level security;

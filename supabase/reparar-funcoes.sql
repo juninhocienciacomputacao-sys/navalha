@@ -784,6 +784,8 @@ revoke all on function book_appointment(uuid, uuid, uuid, timestamptz, text, tex
 
 grant execute on function book_appointment(uuid, uuid, uuid, timestamptz, text, text) to authenticated;
 
+grant select, insert, update, delete on style_looks to anon, authenticated;
+
 revoke all on function insert_default_style_looks(uuid) from public;
 
 do $$
