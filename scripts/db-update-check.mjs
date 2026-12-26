@@ -23,6 +23,11 @@ await db.exec(`insert into auth.users values ('${owner}', '+5511911112222');
 await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${owner}', false);`);
 await db.query(`select create_shop('Antiga', 'barbearia-antiga')`);
 await db.exec('reset role');
+// Como no banco do Junior: tabela da galeria criada por um rascunho antigo, sem a coluna has_photo.
+await db.exec(`create table style_looks (id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references shops(id) on delete cascade, kind text not null check (kind in ('cut', 'beard')),
+  name jsonb not null, description jsonb, art text, photo text,
+  service_id uuid references services(id) on delete set null, sort int not null default 0, updated_at timestamptz not null default now())`);
 const file = fs.readFileSync('supabase/atualizar-banco.sql', 'utf8').replace(/^notify .*$/m, '');
 for (const round of [1, 2]) { await db.exec(file); console.log('atualização rodada', round, 'ok'); }
 const shops = (await db.query(`select slug, modules from shops`)).rows;
@@ -30,6 +35,7 @@ if (shops.length !== 1 || JSON.stringify(shops[0].modules) !== '{}') throw new E
 await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${owner}', false);`);
 await db.query(`select create_shop('Nova', 'barbearia-nova')`);
 await db.exec('reset role');
+await db.query(`select has_photo, service_id from style_looks limit 1`); // colunas que faltavam no rascunho
 const looks = (await db.query(`select s.slug, count(l.id)::int n from shops s left join style_looks l on l.shop_id = s.id group by s.slug order by s.slug`)).rows;
 if (looks.some((x) => x.n !== 20)) throw new Error('galeria inicial faltando: ' + JSON.stringify(looks));
 console.log('atualização ok', (await db.query(`select count(*)::int n from shops`)).rows[0].n, 'barbearias');
