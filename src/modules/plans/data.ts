@@ -49,16 +49,8 @@ const demoInactive = demoGlobal("plans.inactive", (): Plan[] => []);
 
 const today = (b: ShopBundle) => dayInZone(new Date(), b.shop.timezone);
 
-/** Lê todas as linhas, de mil em mil (o Supabase devolve no máximo mil por vez). */
-export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await page(from, from + 999);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) return out;
-  }
-}
+export { fetchAll } from "@/lib/fetch-all";
+import { fetchAll } from "@/lib/fetch-all";
 
 export async function listPlans(b: ShopBundle): Promise<PlanItem[]> {
   if (!supabaseConfigured()) {
@@ -162,7 +154,7 @@ export async function listSubscriptions(b: ShopBundle, opts: { clientId?: string
       .eq("shop_id", b.shop.id);
     if (!opts.withCancelled) q = q.is("cancelled_at", null);
     if (opts.clientId) q = q.eq("client_id", opts.clientId);
-    return q.order("period_end").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>;
+    return q.order("period_end").order("id").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>;
   });
   return rows.map((x) => ({
     id: x.id, clientId: x.client_id, clientName: x.clients?.name ?? "Cliente", phone: x.clients?.phone_e164 ?? "", planId: x.plan_id,

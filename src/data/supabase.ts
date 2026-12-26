@@ -1,4 +1,5 @@
 import { supabaseServer } from "@/lib/supabase";
+import { fetchAll } from "@/lib/fetch-all";
 import type { I18nText, Lang } from "@/core/types";
 import { resolveModules } from "@/core/modules";
 import { revenueRows } from "@/core/finance";
@@ -70,15 +71,16 @@ export const supabaseRepo: Repo = {
 
   async agenda(shopId, from, to): Promise<AgendaItem[]> {
     const db = await supabaseServer();
-    const { data, error } = await db.from("appointments")
-      .select("id, barber_id, walk_in_name, starts_at, ends_at, status, price, subscription_id, clients(name), services(name)")
-      .eq("shop_id", shopId).lt("starts_at", to.toISOString()).gt("ends_at", from.toISOString()).order("starts_at");
-    if (error) throw error;
     type Row = {
       id: string; barber_id: string; walk_in_name: string | null; starts_at: string; ends_at: string; status: AgendaItem["status"];
       price: number; subscription_id: string | null; clients: { name: string } | null; services: { name: { pt: string } } | null;
     };
-    return ((data ?? []) as unknown as Row[]).map((x) => ({
+    // o painel do mês de uma barbearia grande passa de mil horários: lê todas as páginas
+    const data = await fetchAll<Row>((f, t) => db.from("appointments")
+      .select("id, barber_id, walk_in_name, starts_at, ends_at, status, price, subscription_id, clients(name), services(name)")
+      .eq("shop_id", shopId).lt("starts_at", to.toISOString()).gt("ends_at", from.toISOString())
+      .order("starts_at").order("id").range(f, t) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>);
+    return data.map((x) => ({
       id: x.id, barberId: x.barber_id, clientName: x.clients?.name ?? x.walk_in_name ?? "Encaixe",
       serviceName: x.services?.name.pt ?? "", startsAt: new Date(x.starts_at), endsAt: new Date(x.ends_at),
       status: x.status, price: Number(x.price), viaPlan: x.subscription_id !== null,
@@ -87,23 +89,25 @@ export const supabaseRepo: Repo = {
 
   async dashboard(shopId, monthStart, now): Promise<Dashboard> {
     const db = await supabaseServer();
-    const [{ data: shop }, items, clients, subs, paid] = await Promise.all([
+    type Sub = { period_end: string; clients: { name: string; phone_e164: string } | null; plans: { name: string } | null };
+    type Paid = { amount: number; appointment_id: string | null; paid_at: string | null; created_at: string };
+    const [{ data: shop }, items, clients, allSubs, paid] = await Promise.all([
       db.from("shops").select("plan_alert_days, timezone").eq("id", shopId).single(),
       this.agenda(shopId, monthStart, now),
       db.from("clients").select("id", { count: "exact", head: true }).eq("shop_id", shopId),
-      db.from("subscriptions").select("period_end, clients(name, phone_e164), plans(name)").eq("shop_id", shopId).is("cancelled_at", null),
-      db.from("payments").select("amount, appointment_id, paid_at, created_at").eq("shop_id", shopId).eq("status", "paid")
-        .or(`paid_at.gte.${monthStart.toISOString()},and(paid_at.is.null,created_at.gte.${monthStart.toISOString()})`),
+      // mais de mil planos ou pagamentos no mês: lê todas as páginas para os totais saírem certos
+      fetchAll<Sub>((f, t) => db.from("subscriptions").select("period_end, clients(name, phone_e164), plans(name)")
+        .eq("shop_id", shopId).is("cancelled_at", null).order("id").range(f, t) as unknown as PromiseLike<{ data: Sub[] | null; error: { message: string } | null }>),
+      fetchAll<Paid>((f, t) => db.from("payments").select("amount, appointment_id, paid_at, created_at").eq("shop_id", shopId).eq("status", "paid")
+        .or(`paid_at.gte.${monthStart.toISOString()},and(paid_at.is.null,created_at.gte.${monthStart.toISOString()})`).order("id").range(f, t)),
     ]);
     const done = items.filter((x) => x.status === "done");
     const alertDays = shop?.plan_alert_days ?? 5;
-    type Sub = { period_end: string; clients: { name: string; phone_e164: string } | null; plans: { name: string } | null };
-    const allSubs = (subs.data ?? []) as unknown as Sub[];
     const today = dayInZone(now, shop?.timezone ?? "America/Sao_Paulo"); // dia da barbearia, não o de Londres
     return {
       // mesma regra do Financeiro: pagamentos recebidos + atendimentos avulsos concluídos que não têm pagamento ligado
       revenueMonth: revenueRows(
-        (paid.data ?? []).map((p) => ({ id: "", amount: Number(p.amount), method: "cash" as const, subscriptionId: null,
+        paid.map((p) => ({ id: "", amount: Number(p.amount), method: "cash" as const, subscriptionId: null,
           appointmentId: p.appointment_id, paidAt: new Date(p.paid_at ?? p.created_at) })),
         done.map((x) => ({ id: x.id, barberId: x.barberId, serviceId: "", servicePrice: x.price, price: x.price, startsAt: x.startsAt,
           subscriptionId: x.viaPlan ? "plano" : null })),

@@ -30,7 +30,9 @@ grant select, insert, update, delete on all tables in schema public to anon, aut
 // busy_slots: ver horários livres no app do cliente.
 // As outras só respondem sobre quem está chamando (sem login, a resposta é sempre "nada")
 // e são usadas dentro das regras de segurança, por isso precisam estar liberadas.
-const ANON_OK = new Set(['busy_slots', 'public_team', 'is_member', 'my_client_ids', 'my_access', 'can_section', 'sees_barber']);
+// my_shop_ids, my_section_shops, my_agenda_shops e my_barbers: as mesmas regras, em lista (0021_speed.sql).
+const ANON_OK = new Set(['busy_slots', 'public_team', 'is_member', 'my_client_ids', 'my_access', 'can_section', 'sees_barber',
+  'my_shop_ids', 'my_section_shops', 'my_agenda_shops', 'my_barbers']);
 
 let fail = 0;
 const check = async (name, fn) => {

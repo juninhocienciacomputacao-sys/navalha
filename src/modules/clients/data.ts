@@ -96,17 +96,35 @@ export async function listClients(b: ShopBundle): Promise<ClientRow[]> {
   const db = await supabaseServer();
   const shop = b.shop.id;
   type C = { id: string; name: string; phone_e164: string; created_at: string; preferred_barber_id: string | null; no_shows: number };
+  const clients = await fetchAll<C>((f, t) => db.from("clients").select("id, name, phone_e164, created_at, preferred_barber_id, no_shows").eq("shop_id", shop).order("name").order("id").range(f, t));
+  const raw = clients.map((c) => ({ id: c.id, name: c.name, phone: c.phone_e164, createdAt: new Date(c.created_at), preferredBarberId: c.preferred_barber_id, noShows: c.no_shows }));
+  // números somados no banco (0021_speed.sql): um pedido só, em vez de baixar todos os atendimentos de todos os anos
+  type S = { client_id: string; visits: number; last_visit: string | null; spent: number; no_shows: number; top_barber: string | null };
+  const stats = await db.rpc("client_list_stats", { p_shop: shop });
+  if (!stats.error && Array.isArray(stats.data)) {
+    const tz = b.shop.timezone;
+    const byId = new Map((stats.data as S[]).map((x) => [x.client_id, x]));
+    const subOf = new Map(subs.map((x) => [x.clientId, x]));
+    return raw.map((c) => {
+      const x = byId.get(c.id);
+      return {
+        id: c.id, name: c.name, phone: c.phone, createdAt: dayInZone(c.createdAt, tz),
+        lastVisit: x?.last_visit ? dayInZone(new Date(x.last_visit), tz) : null, visits: x?.visits ?? 0,
+        totalSpent: Number(x?.spent ?? 0), noShows: Math.max(c.noShows, x?.no_shows ?? 0),
+        barberId: c.preferredBarberId ?? x?.top_barber ?? null, sub: subOf.get(c.id) ?? null,
+      };
+    });
+  }
+  // banco ainda sem a 0021: soma aqui, como antes
   type A = { client_id: string; barber_id: string; starts_at: string; status: AgendaItem["status"]; price: number };
   type P = { client_id: string; amount: number };
-  const [clients, appts, pays] = await Promise.all([
-    fetchAll<C>((f, t) => db.from("clients").select("id, name, phone_e164, created_at, preferred_barber_id, no_shows").eq("shop_id", shop).order("name").range(f, t)),
+  const [appts, pays] = await Promise.all([
     fetchAll<A>((f, t) => db.from("appointments").select("client_id, barber_id, starts_at, status, price").eq("shop_id", shop)
-      .not("client_id", "is", null).in("status", ["done", "no_show"]).order("starts_at").range(f, t)),
+      .not("client_id", "is", null).in("status", ["done", "no_show"]).order("starts_at").order("id").range(f, t)),
     fetchAll<P>((f, t) => db.from("payments").select("client_id, amount").eq("shop_id", shop).eq("status", "paid")
-      .not("client_id", "is", null).is("appointment_id", null).order("created_at").range(f, t)),
+      .not("client_id", "is", null).is("appointment_id", null).order("created_at").order("id").range(f, t)),
   ]);
-  return summarize(b,
-    clients.map((c) => ({ id: c.id, name: c.name, phone: c.phone_e164, createdAt: new Date(c.created_at), preferredBarberId: c.preferred_barber_id, noShows: c.no_shows })),
+  return summarize(b, raw,
     appts.map((a) => ({ clientId: a.client_id, barberId: a.barber_id, startsAt: new Date(a.starts_at), status: a.status, price: Number(a.price) })),
     pays.map((p) => ({ clientId: p.client_id, amount: Number(p.amount) })),
     subs);
@@ -231,6 +249,6 @@ export async function clientOptions(b: ShopBundle): Promise<{ id: string; name: 
   if (!supabaseConfigured()) return demoSeed().clients.map((c) => ({ id: c.id, name: c.name, phone: c.phone })).sort((a, z) => a.name.localeCompare(z.name));
   const db = await supabaseServer();
   const rows = await fetchAll<{ id: string; name: string; phone_e164: string }>((f, t) =>
-    db.from("clients").select("id, name, phone_e164").eq("shop_id", b.shop.id).order("name").range(f, t));
+    db.from("clients").select("id, name, phone_e164").eq("shop_id", b.shop.id).order("name").order("id").range(f, t));
   return rows.map((c) => ({ id: c.id, name: c.name, phone: c.phone_e164 }));
 }

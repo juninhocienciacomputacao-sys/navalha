@@ -1835,5 +1835,425 @@ begin
   end if;
 end $$;
 
+-- ===== 0020_concurrency.sql =====
+-- Correções achadas no teste de carga (muita gente usando ao mesmo tempo). Pode rodar mais de uma vez.
+--
+-- 1. Horário: uma marcação por barbeiro de cada vez. Antes, quando muitos clientes disputavam horários que se
+--    sobrepõem, o banco às vezes respondia "deadlock" em vez de "horário ocupado" (nunca duplicava, mas dava erro).
+-- 2. Plano: o limite de usos vale também quando a recepção marca pelo painel ao mesmo tempo que outra pessoa
+--    (antes duas telas podiam usar o mesmo saldo do plano) e o contador de usos fica sempre certo, contado no
+--    fuso da barbearia.
+-- 3. Faltas: o contador de "não veio" do cliente é somado pelo próprio banco (antes duas telas ao mesmo tempo
+--    perdiam faltas).
+-- 4. Saldo de abertura do caixa: fica um só por mês, mesmo se duas telas gravarem ao mesmo tempo.
+
+-- ---------------------------------------------------------------- 1 e 2: travas e limite do plano
+-- Ordem das travas, sempre a mesma em todo lugar (evita que uma espere a outra para sempre):
+-- primeiro o cliente (a mesma de book_appointment), depois o barbeiro.
+create or replace function appointments_serialize() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_quota int;
+  v_tz text;
+  v_start date;
+  v_end date;
+  v_used int;
+  v_price numeric;
+begin
+  if tg_op = 'DELETE' then
+    if old.subscription_id is not null and old.client_id is not null then
+      perform pg_advisory_xact_lock(hashtext('navalha-client-' || old.client_id::text));
+    end if;
+    return old;
+  end if;
+
+  if new.client_id is not null
+     and (new.subscription_id is not null or (tg_op = 'UPDATE' and old.subscription_id is not null)) then
+    perform pg_advisory_xact_lock(hashtext('navalha-client-' || new.client_id::text));
+  end if;
+
+  if new.status not in ('cancelled', 'no_show')
+     and (tg_op = 'INSERT' or new.barber_id is distinct from old.barber_id or new.starts_at is distinct from old.starts_at
+          or new.ends_at is distinct from old.ends_at or old.status in ('cancelled', 'no_show')) then
+    perform pg_advisory_xact_lock(hashtext('navalha-barber-' || new.barber_id::text));
+  end if;
+
+  -- usou o plano: confere o saldo com a trava do cliente na mão (ninguém mais está gravando para ele agora)
+  if new.subscription_id is not null and new.status not in ('cancelled', 'no_show')
+     and (tg_op = 'INSERT' or new.subscription_id is distinct from old.subscription_id
+          or old.status in ('cancelled', 'no_show') or new.starts_at is distinct from old.starts_at) then
+    select p.quota_uses, sh.timezone, s.period_start, s.period_end into v_quota, v_tz, v_start, v_end
+    from subscriptions s join plans p on p.id = s.plan_id join shops sh on sh.id = s.shop_id
+    where s.id = new.subscription_id;
+    if v_quota is not null and (new.starts_at at time zone v_tz)::date between v_start and v_end then
+      select count(*) into v_used from appointments a
+      where a.subscription_id = new.subscription_id and a.id <> new.id
+        and a.status not in ('cancelled', 'no_show')
+        and (a.starts_at at time zone v_tz)::date between v_start and v_end;
+      if v_used >= v_quota then
+        -- saldo acabou: vira atendimento avulso com o preço do serviço (o mesmo que o painel faz quando vê o saldo zerado)
+        new.subscription_id := null;
+        select price into v_price from services where id = new.service_id;
+        new.price := coalesce(v_price, new.price);
+      end if;
+    end if;
+  end if;
+  return new;
+end $$;
+revoke all on function appointments_serialize() from public, anon, authenticated;
+
+drop trigger if exists appointments_serialize on appointments;
+create trigger appointments_serialize before insert or update or delete on appointments
+  for each row execute function appointments_serialize();
+
+-- contador de usos no fuso da barbearia (antes contava pelo dia em UTC: um horário das 22h do último dia do
+-- período ficava de fora no Brasil)
+create or replace function refresh_plan_uses(p_sub uuid) returns void
+language sql security definer set search_path = public as $$
+  update subscriptions s set uses_in_period = (
+    select count(*) from appointments a
+    where a.subscription_id = s.id
+      and a.status not in ('cancelled', 'no_show')
+      and (a.starts_at at time zone sh.timezone)::date between s.period_start and s.period_end
+  ) from shops sh where sh.id = s.shop_id and s.id = p_sub;
+$$;
+revoke all on function refresh_plan_uses(uuid) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------- 3: faltas
+create or replace function appointments_count_no_show() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.client_id is not null and (new.status = 'no_show') is distinct from (old.status = 'no_show') then
+    update clients set no_shows = greatest(0, no_shows + case when new.status = 'no_show' then 1 else -1 end)
+    where id = new.client_id;
+  end if;
+  return null;
+end $$;
+revoke all on function appointments_count_no_show() from public, anon, authenticated;
+
+drop trigger if exists appointments_count_no_show on appointments;
+create trigger appointments_count_no_show after update of status on appointments
+  for each row execute function appointments_count_no_show();
+
+-- ---------------------------------------------------------------- 4: um saldo de abertura por mês
+create or replace function cash_entries_one_opening() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.kind = 'opening' then
+    perform pg_advisory_xact_lock(hashtext('navalha-opening-' || new.shop_id::text || to_char(new.on_date, 'YYYY-MM')));
+    delete from cash_entries
+    where shop_id = new.shop_id and kind = 'opening' and id <> new.id
+      and on_date >= date_trunc('month', new.on_date)::date
+      and on_date < (date_trunc('month', new.on_date) + interval '1 month')::date;
+  end if;
+  return new;
+end $$;
+revoke all on function cash_entries_one_opening() from public, anon, authenticated;
+
+drop trigger if exists cash_entries_one_opening on cash_entries;
+create trigger cash_entries_one_opening before insert on cash_entries
+  for each row execute function cash_entries_one_opening();
+
+-- limpa repetidos que já existam (fica o mais novo de cada mês)
+delete from cash_entries c
+where c.kind = 'opening' and exists (
+  select 1 from cash_entries o
+  where o.shop_id = c.shop_id and o.kind = 'opening'
+    and date_trunc('month', o.on_date) = date_trunc('month', c.on_date)
+    and (o.created_at, o.id) > (c.created_at, c.id));
+
+-- ===== 0021_speed.sql =====
+-- Velocidade com barbearias grandes e anos de histórico (achado no teste de carga). Pode rodar mais de uma vez.
+--
+-- 1. Regras de segurança (RLS) mais rápidas: antes o banco perguntava "esta pessoa pode ver?" linha por linha
+--    (uma consulta para cada horário). Numa barbearia grande, o Financeiro do mês levava 13 segundos e a lista de
+--    Clientes não terminava. Agora a pergunta é feita uma vez só por pedido. As regras são as mesmas de antes:
+--    quem vê o quê não mudou.
+-- 2. Índices que faltavam (busca do plano, do cliente pelo WhatsApp e dos pagamentos do mês).
+-- 3. Números da lista de Clientes calculados no banco (antes o app baixava todos os atendimentos de todos os anos).
+
+-- ---------------------------------------------------------------- 1. quem pode ver o quê, calculado uma vez
+-- Barbearias de quem está logado (opcionalmente só com certos níveis). Mesma regra de is_member().
+create or replace function my_shop_ids(roles member_role[] default null) returns setof uuid
+language sql stable security definer set search_path = public as $$
+  select shop_id from shop_members where user_id = auth.uid() and (roles is null or role = any(roles));
+$$;
+
+-- Barbearias onde quem está logado abre a seção. Mesma regra de can_section().
+create or replace function my_section_shops(section text) returns setof uuid
+language sql stable security definer set search_path = public as $$
+  select m.shop_id from shop_members m
+  where m.user_id = auth.uid() and coalesce((my_access(m.shop_id) -> 'sections') ? section, false);
+$$;
+
+-- Barbearias onde quem está logado vê a agenda de todos. Parte da regra de sees_barber().
+create or replace function my_agenda_shops() returns setof uuid
+language sql stable security definer set search_path = public as $$
+  select m.shop_id from shop_members m
+  where m.user_id = auth.uid() and my_access(m.shop_id) ->> 'agenda' = 'all';
+$$;
+
+-- Barbeiro ligado a quem está logado (para ver a própria agenda). Outra parte da regra de sees_barber().
+create or replace function my_barbers() returns table (shop_id uuid, barber_id uuid)
+language sql stable security definer set search_path = public as $$
+  select b.shop_id, b.id from barbers b
+  where b.user_id = auth.uid()
+    and exists (select 1 from shop_members m where m.shop_id = b.shop_id and m.user_id = auth.uid());
+$$;
+
+-- As regras abaixo são as mesmas de antes, trocando a função chamada linha a linha pela lista calculada uma vez:
+--   is_member(x)        -> x in (select my_shop_ids())
+--   can_section(x, 's') -> x in (select my_section_shops('s'))
+--   sees_barber(x, b)   -> x in (select my_agenda_shops()) or (x, b) in (select shop_id, barber_id from my_barbers())
+alter policy staff_agenda on appointments
+  using (((shop_id IN (SELECT my_agenda_shops())) OR ((shop_id, barber_id) IN (SELECT shop_id, barber_id FROM my_barbers()))))
+  with check (((shop_id IN (SELECT my_agenda_shops())) OR ((shop_id, barber_id) IN (SELECT shop_id, barber_id FROM my_barbers()))));
+alter policy section_delete on barbers
+  using ((shop_id IN (SELECT my_section_shops('equipe'))));
+alter policy section_insert on barbers
+  with check ((shop_id IN (SELECT my_section_shops('equipe'))));
+alter policy section_update on barbers
+  using ((shop_id IN (SELECT my_section_shops('equipe'))))
+  with check ((shop_id IN (SELECT my_section_shops('equipe'))));
+alter policy staff_read on barbers
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy section_delete on cash_entries
+  using ((shop_id IN (SELECT my_section_shops('financeiro'))));
+alter policy section_insert on cash_entries
+  with check ((shop_id IN (SELECT my_section_shops('financeiro'))));
+alter policy section_select on cash_entries
+  using ((shop_id IN (SELECT my_section_shops('financeiro'))));
+alter policy section_update on cash_entries
+  using ((shop_id IN (SELECT my_section_shops('financeiro'))))
+  with check ((shop_id IN (SELECT my_section_shops('financeiro'))));
+alter policy staff_all on clients
+  using ((shop_id IN (SELECT my_shop_ids())))
+  with check ((shop_id IN (SELECT my_shop_ids())));
+alter policy owner_manager on commission_payouts
+  using (((shop_id IN (SELECT my_section_shops('comissoes'))) OR (shop_id IN (SELECT my_section_shops('financeiro')))))
+  with check ((shop_id IN (SELECT my_section_shops('comissoes'))));
+alter policy owner_only on commission_rules
+  using ((shop_id IN (SELECT my_section_shops('comissoes'))))
+  with check ((shop_id IN (SELECT my_section_shops('comissoes'))));
+alter policy owner_manager on expenses
+  using ((shop_id IN (SELECT my_section_shops('financeiro'))))
+  with check ((shop_id IN (SELECT my_section_shops('financeiro'))));
+alter policy staff_all on message_log
+  using ((shop_id IN (SELECT my_shop_ids())))
+  with check ((shop_id IN (SELECT my_shop_ids())));
+alter policy section_delete on message_templates
+  using ((shop_id IN (SELECT my_section_shops('mensagens'))));
+alter policy section_insert on message_templates
+  with check ((shop_id IN (SELECT my_section_shops('mensagens'))));
+alter policy section_update on message_templates
+  using ((shop_id IN (SELECT my_section_shops('mensagens'))))
+  with check ((shop_id IN (SELECT my_section_shops('mensagens'))));
+alter policy staff_read on message_templates
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy staff_all on payments
+  using ((shop_id IN (SELECT my_shop_ids())))
+  with check ((shop_id IN (SELECT my_shop_ids())));
+alter policy owner_write on plan_services
+  using ((EXISTS ( SELECT 1 FROM plans p WHERE ((p.id = plan_services.plan_id) AND ((p.shop_id IN (SELECT my_section_shops('planos'))) OR (p.shop_id IN (SELECT my_section_shops('servicos'))))))))
+  with check (((EXISTS ( SELECT 1 FROM plans p WHERE ((p.id = plan_services.plan_id) AND ((p.shop_id IN (SELECT my_section_shops('planos'))) OR (p.shop_id IN (SELECT my_section_shops('servicos'))))))) AND (EXISTS ( SELECT 1 FROM (services s JOIN plans p ON ((p.shop_id = s.shop_id))) WHERE ((s.id = plan_services.service_id) AND (p.id = plan_services.plan_id))))));
+alter policy section_delete on plans
+  using ((shop_id IN (SELECT my_section_shops('planos'))));
+alter policy section_insert on plans
+  with check ((shop_id IN (SELECT my_section_shops('planos'))));
+alter policy section_update on plans
+  using ((shop_id IN (SELECT my_section_shops('planos'))))
+  with check ((shop_id IN (SELECT my_section_shops('planos'))));
+alter policy staff_read on plans
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy section_delete on services
+  using ((shop_id IN (SELECT my_section_shops('servicos'))));
+alter policy section_insert on services
+  with check ((shop_id IN (SELECT my_section_shops('servicos'))));
+alter policy section_update on services
+  using ((shop_id IN (SELECT my_section_shops('servicos'))))
+  with check ((shop_id IN (SELECT my_section_shops('servicos'))));
+alter policy staff_read on services
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy owner_write on shop_features
+  using ((shop_id IN (SELECT my_section_shops('recursos'))))
+  with check ((shop_id IN (SELECT my_section_shops('recursos'))));
+alter policy staff_read on shop_features
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy owner_manage on shop_members
+  using ((shop_id IN (SELECT my_shop_ids('{owner}'::member_role[]))));
+alter policy see_own_team on shop_members
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy owner_delete on shop_partner_settings
+  using ((shop_id IN (SELECT my_section_shops('shopping'))));
+alter policy owner_insert on shop_partner_settings
+  with check ((shop_id IN (SELECT my_section_shops('shopping'))));
+alter policy owner_update on shop_partner_settings
+  using ((shop_id IN (SELECT my_section_shops('shopping'))))
+  with check ((shop_id IN (SELECT my_section_shops('shopping'))));
+alter policy owner_write on shops
+  using ((id IN (SELECT my_section_shops('recursos'))));
+alter policy staff_read on shops
+  using ((id IN (SELECT my_shop_ids())));
+alter policy owner_manage on staff_invites
+  using ((shop_id IN (SELECT my_shop_ids('{owner}'::member_role[]))))
+  with check ((shop_id IN (SELECT my_shop_ids('{owner}'::member_role[]))));
+alter policy section_delete on stock_items
+  using ((shop_id IN (SELECT my_section_shops('estoque'))));
+alter policy section_insert on stock_items
+  with check ((shop_id IN (SELECT my_section_shops('estoque'))));
+alter policy section_read on stock_items
+  using ((shop_id IN (SELECT my_section_shops('estoque'))));
+alter policy section_update on stock_items
+  using ((shop_id IN (SELECT my_section_shops('estoque'))))
+  with check ((shop_id IN (SELECT my_section_shops('estoque'))));
+alter policy section_insert on stock_moves
+  with check ((shop_id IN (SELECT my_section_shops('estoque'))));
+alter policy section_read on stock_moves
+  using ((shop_id IN (SELECT my_section_shops('estoque'))));
+alter policy staff_delete on style_looks
+  using ((shop_id IN (SELECT my_section_shops('servicos'))));
+alter policy staff_insert on style_looks
+  with check ((shop_id IN (SELECT my_section_shops('servicos'))));
+alter policy staff_update on style_looks
+  using ((shop_id IN (SELECT my_section_shops('servicos'))))
+  with check ((shop_id IN (SELECT my_section_shops('servicos'))));
+alter policy staff_all on style_passports
+  using ((shop_id IN (SELECT my_shop_ids())))
+  with check ((shop_id IN (SELECT my_shop_ids())));
+alter policy staff_all on style_projects
+  using ((shop_id IN (SELECT my_shop_ids())))
+  with check ((shop_id IN (SELECT my_shop_ids())));
+alter policy section_delete on subscriptions
+  using ((shop_id IN (SELECT my_section_shops('planos'))));
+alter policy section_insert on subscriptions
+  with check ((shop_id IN (SELECT my_section_shops('planos'))));
+alter policy section_update on subscriptions
+  using ((shop_id IN (SELECT my_section_shops('planos'))))
+  with check ((shop_id IN (SELECT my_section_shops('planos'))));
+alter policy staff_read on subscriptions
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy owner_write on walk_in_policy
+  using ((shop_id IN (SELECT my_section_shops('recursos'))))
+  with check ((shop_id IN (SELECT my_section_shops('recursos'))));
+alter policy staff_read on walk_in_policy
+  using ((shop_id IN (SELECT my_shop_ids())));
+alter policy staff_all on walk_in_queue
+  using ((shop_id IN (SELECT my_shop_ids())))
+  with check ((shop_id IN (SELECT my_shop_ids())));
+
+-- ---------------------------------------------------------------- 2. índices
+-- contar os usos do plano (a cada horário marcado pelo plano o banco lia a tabela de horários inteira)
+create index if not exists appointments_subscription_idx on appointments (subscription_id) where subscription_id is not null;
+-- achar o cliente pelo WhatsApp em qualquer barbearia (app do cliente, a cada tela)
+create index if not exists clients_phone_idx on clients (phone_e164);
+-- pagamentos do mês e do cliente
+create index if not exists payments_shop_paid_idx on payments (shop_id, paid_at);
+create index if not exists payments_shop_created_idx on payments (shop_id, created_at);
+create index if not exists payments_client_idx on payments (client_id) where client_id is not null;
+
+-- ---------------------------------------------------------------- 3. números da lista de Clientes
+-- Uma linha por cliente com visitas, última visita, gasto, faltas e o barbeiro com quem mais cortou, tudo num
+-- pedido só (volta como uma lista JSON: a API do Supabase corta respostas em tabela nas primeiras mil linhas).
+-- Roda com as regras de quem chama (security invoker): só soma o que a pessoa já pode ver.
+drop function if exists client_list_stats(uuid);
+create or replace function client_list_stats(p_shop uuid) returns jsonb
+language sql stable security invoker set search_path = public as $$
+  with v as (
+    select a.client_id, a.barber_id, a.starts_at, a.status, a.price
+    from appointments a
+    where a.shop_id = p_shop and a.client_id is not null and a.status in ('done', 'no_show')
+  ), per_barber as (
+    select distinct on (v.client_id) v.client_id, v.barber_id
+    from v where v.status = 'done'
+    group by v.client_id, v.barber_id
+    order by v.client_id, count(*) desc, min(v.starts_at)
+  ), plan_paid as (
+    select p.client_id, sum(p.amount) amount from payments p
+    where p.shop_id = p_shop and p.status = 'paid' and p.client_id is not null and p.appointment_id is null
+    group by p.client_id
+  ), agg as (
+    select v.client_id,
+      count(*) filter (where v.status = 'done')::int visits,
+      max(v.starts_at) filter (where v.status = 'done') last_visit,
+      coalesce(sum(v.price) filter (where v.status = 'done'), 0) spent,
+      count(*) filter (where v.status = 'no_show')::int no_shows
+    from v group by v.client_id
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'client_id', coalesce(agg.client_id, pp.client_id), 'visits', coalesce(agg.visits, 0), 'last_visit', agg.last_visit,
+    'spent', coalesce(agg.spent, 0) + coalesce(pp.amount, 0), 'no_shows', coalesce(agg.no_shows, 0), 'top_barber', pb.barber_id)), '[]'::jsonb)
+  from agg
+  full join plan_paid pp on pp.client_id = agg.client_id
+  left join per_barber pb on pb.client_id = coalesce(agg.client_id, pp.client_id);
+$$;
+revoke all on function client_list_stats(uuid) from public, anon;
+grant execute on function client_list_stats(uuid) to authenticated;
+
+-- ===== 0022_same_shop.sql =====
+-- Cada barbearia só liga os próprios dados (achado no teste de isolamento). Pode rodar mais de uma vez.
+--
+-- Antes, a equipe de uma barbearia conseguia gravar, na própria barbearia, um horário com o barbeiro, o serviço
+-- ou o cliente de OUTRA barbearia (os códigos dos barbeiros aparecem no app público). Isso não mostrava dados da
+-- outra barbearia, mas permitia ocupar a agenda de um barbeiro alheio e fazer um horário aparecer no app de um
+-- cliente de outra barbearia. Agora o banco recusa qualquer ligação com cadastro de outra barbearia.
+
+-- Argumentos do gatilho, em pares: coluna, tabela de onde ela vem.
+create or replace function check_same_shop() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_new jsonb := to_jsonb(new);
+  v_old jsonb := case when tg_op = 'UPDATE' then to_jsonb(old) else '{}'::jsonb end;
+  v_col text;
+  v_id uuid;
+  v_ok boolean;
+begin
+  for i in 0 .. tg_nargs - 1 by 2 loop
+    v_col := tg_argv[i];
+    v_id := (v_new ->> v_col)::uuid;
+    if v_id is not null and (tg_op = 'INSERT' or v_id is distinct from (v_old ->> v_col)::uuid
+                             or new.shop_id is distinct from old.shop_id) then
+      execute format('select exists (select 1 from %I where id = $1 and shop_id = $2)', tg_argv[i + 1])
+        into v_ok using v_id, new.shop_id;
+      if not v_ok then raise exception 'other_shop: % não é desta barbearia', v_col using errcode = '42501'; end if;
+    end if;
+  end loop;
+  return new;
+end $$;
+revoke all on function check_same_shop() from public, anon, authenticated;
+
+drop trigger if exists appointments_same_shop on appointments;
+create trigger appointments_same_shop before insert or update on appointments for each row
+  execute function check_same_shop('barber_id', 'barbers', 'service_id', 'services', 'client_id', 'clients', 'subscription_id', 'subscriptions');
+drop trigger if exists subscriptions_same_shop on subscriptions;
+create trigger subscriptions_same_shop before insert or update on subscriptions for each row
+  execute function check_same_shop('client_id', 'clients', 'plan_id', 'plans', 'sold_by_barber_id', 'barbers');
+drop trigger if exists payments_same_shop on payments;
+create trigger payments_same_shop before insert or update on payments for each row
+  execute function check_same_shop('client_id', 'clients', 'subscription_id', 'subscriptions', 'appointment_id', 'appointments');
+drop trigger if exists clients_same_shop on clients;
+create trigger clients_same_shop before insert or update on clients for each row
+  execute function check_same_shop('preferred_barber_id', 'barbers', 'referred_by', 'clients');
+drop trigger if exists walk_in_queue_same_shop on walk_in_queue;
+create trigger walk_in_queue_same_shop before insert or update on walk_in_queue for each row
+  execute function check_same_shop('client_id', 'clients', 'service_id', 'services', 'appointment_id', 'appointments');
+drop trigger if exists message_log_same_shop on message_log;
+create trigger message_log_same_shop before insert or update on message_log for each row
+  execute function check_same_shop('template_id', 'message_templates', 'client_id', 'clients', 'appointment_id', 'appointments');
+drop trigger if exists style_passports_same_shop on style_passports;
+create trigger style_passports_same_shop before insert or update on style_passports for each row
+  execute function check_same_shop('client_id', 'clients');
+drop trigger if exists style_projects_same_shop on style_projects;
+create trigger style_projects_same_shop before insert or update on style_projects for each row
+  execute function check_same_shop('client_id', 'clients', 'barber_id', 'barbers');
+drop trigger if exists commission_payouts_same_shop on commission_payouts;
+create trigger commission_payouts_same_shop before insert or update on commission_payouts for each row
+  execute function check_same_shop('barber_id', 'barbers');
+drop trigger if exists staff_invites_same_shop on staff_invites;
+create trigger staff_invites_same_shop before insert or update on staff_invites for each row
+  execute function check_same_shop('barber_id', 'barbers');
+drop trigger if exists style_looks_same_shop on style_looks;
+create trigger style_looks_same_shop before insert or update on style_looks for each row
+  execute function check_same_shop('service_id', 'services');
+
 -- Avisa a API do Supabase que as funções mudaram.
 notify pgrst, 'reload schema';

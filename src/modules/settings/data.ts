@@ -224,7 +224,7 @@ export async function statAppointments(shopId: string, from: Date, to: Date): Pr
       .select("barber_id, starts_at, ends_at, status, price, actual_minutes")
       .eq("shop_id", shopId).in("status", ["done", "no_show"])
       .gte("starts_at", from.toISOString()).lt("starts_at", to.toISOString())
-      .order("starts_at").range(page * PAGE, page * PAGE + PAGE - 1);
+      .order("starts_at").order("id").range(page * PAGE, page * PAGE + PAGE - 1);
     if (error) throw error;
     for (const x of data ?? []) {
       out.push({ barberId: x.barber_id, startsAt: new Date(x.starts_at), endsAt: new Date(x.ends_at), status: x.status,

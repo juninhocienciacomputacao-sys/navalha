@@ -1,5 +1,6 @@
 // Agenda e fila de encaixe: Supabase quando configurado (as regras de segurança valem), senão o banco de demonstração.
 import { supabaseConfigured, supabaseServer } from "@/lib/supabase";
+import { fetchAll } from "@/lib/fetch-all";
 import { demoId, demoSeed, store } from "@/data/demo";
 import type { AgendaItem, ShopBundle } from "@/data/types";
 import { demoGlobal } from "@/data/demo-global";
@@ -122,10 +123,11 @@ export async function listAppointments(b: ShopBundle, from: Date, to: Date): Pro
       });
   }
   const db = await supabaseServer();
-  const { data, error } = await db.from("appointments").select(SELECT)
-    .eq("shop_id", b.shop.id).lt("starts_at", to.toISOString()).gt("ends_at", from.toISOString()).order("starts_at");
-  if (error) throw error;
-  return ((data ?? []) as unknown as Row[]).map((x) => ({
+  // semana cheia de uma barbearia grande passa de mil horários: lê todas as páginas
+  const data = await fetchAll<Row>((f, t) => db.from("appointments").select(SELECT)
+    .eq("shop_id", b.shop.id).lt("starts_at", to.toISOString()).gt("ends_at", from.toISOString())
+    .order("starts_at").order("id").range(f, t) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>);
+  return data.map((x) => ({
     id: x.id, barberId: x.barber_id, clientId: x.client_id, clientName: x.clients?.name ?? x.walk_in_name ?? "Sem nome",
     phone: x.clients?.phone_e164 ?? "", serviceId: x.service_id, serviceName: svcName(b, x.service_id),
     startsAt: new Date(x.starts_at), endsAt: new Date(x.ends_at), status: x.status, price: Number(x.price),
@@ -243,15 +245,10 @@ export async function setAppointmentStatus(b: ShopBundle, id: string, status: Ap
     return { ok: true, id };
   }
   const db = await supabaseServer();
-  const { data: before } = await db.from("appointments").select("status, client_id").eq("shop_id", b.shop.id).eq("id", id).maybeSingle();
-  if (!before) return { ok: false, error: "not_found" };
-  const { error } = await db.from("appointments").update({ status }).eq("shop_id", b.shop.id).eq("id", id);
+  // o contador de faltas do cliente é somado pelo banco (0020_concurrency.sql), sem risco de perder falta com duas telas
+  const { data, error } = await db.from("appointments").update({ status }).eq("shop_id", b.shop.id).eq("id", id).select("id");
   if (error) return { ok: false, error: dbError(error) };
-  const delta = status === "no_show" && before.status !== "no_show" ? 1 : before.status === "no_show" && status !== "no_show" ? -1 : 0;
-  if (delta && before.client_id) {
-    const { data: c } = await db.from("clients").select("no_shows").eq("id", before.client_id).maybeSingle();
-    if (c) await db.from("clients").update({ no_shows: Math.max(0, c.no_shows + delta) }).eq("id", before.client_id);
-  }
+  if (!data?.length) return { ok: false, error: "not_found" };
   return { ok: true, id };
 }
 

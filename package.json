@@ -10,7 +10,8 @@
     "test": "vitest run",
     "db:check": "node scripts/db-check.mjs && node scripts/db-security-check.mjs && node scripts/db-reset-check.mjs && node scripts/db-update-check.mjs",
     "db:bundle": "node scripts/db-bundle.mjs && node scripts/db-repair.mjs",
-    "test:e2e": "node scripts/smoke.mjs"
+    "test:e2e": "node scripts/smoke.mjs",
+    "carga": "bash scripts/carga/mkdb.sh nav_carga && node scripts/carga/race.mjs nav_carga"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -31,6 +32,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "15.5.28",
+    "pg": "^8.23.1",
     "playwright": "^1.63.0",
     "tailwindcss": "^4",
     "typescript": "^5",
