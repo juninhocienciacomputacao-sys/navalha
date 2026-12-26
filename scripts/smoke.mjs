@@ -11,7 +11,8 @@ const PAGES = [
   `/b/${S}`, `/b/${S}?tab=book`, `/b/${S}?tab=plan`, `/b/${S}?tab=shop`, `/b/${S}?lang=en`, `/b/${S}?lang=es&as=c-1`,
   `/painel/${S}`, `/painel/${S}/agenda`, `/painel/${S}/clientes`, `/painel/${S}/planos`, `/painel/${S}/financeiro`,
   `/painel/${S}/comissoes`, `/painel/${S}/equipe`, `/painel/${S}/servicos`, `/painel/${S}/mensagens`, `/painel/${S}/shopping`,
-  `/painel/${S}/recursos`, `/painel/${S}/acessos`, `/tv/${S}`,
+  `/painel/${S}/recursos`, `/painel/${S}/acessos`, `/painel/${S}/galeria`, `/painel/${S}/estoque`,
+  `/painel/${S}/financeiro/extrato`, `/b/${S}?tab=gallery`, `/tv/${S}`,
 ];
 
 let fail = 0;
