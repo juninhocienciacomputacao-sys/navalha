@@ -5,6 +5,9 @@ import { atMinutes, dayInZone, minutesInZone, weekday } from "@/core/time";
 import { daysUntil } from "@/core/plans";
 import { formatMoney } from "@/core/money";
 import { toHHMM, toMinutes } from "@/core/types";
+import { canSee } from "@/core/access";
+import { buyNow, durationStats, formatQty, restock, unitLabel, type StockItem, type StockMove } from "@/core/stock";
+import { listItems, listMoves } from "@/modules/stock/data";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +15,7 @@ const PX_PER_MIN = 1.1;
 
 export default async function Painel({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const { r, bundle: b } = await requireSection(slug, "painel");
+  const { r, bundle: b, access } = await requireSection(slug, "painel");
   const { shop, barbers } = b;
   const mods = shop.modules;
   const appLink = `${await siteOrigin()}/b/${shop.slug}?tab=plan`;
@@ -20,10 +23,17 @@ export default async function Painel({ params }: { params: Promise<{ slug: strin
   const now = new Date();
   const today = dayInZone(now, tz);
   const monthStart = atMinutes(today.slice(0, 8) + "01", 0, tz);
-  const [dash, agenda] = await Promise.all([
+  const showStock = mods.estoque && canSee(access, "estoque");
+  const [dash, agenda, stock] = await Promise.all([
     r.dashboard(shop.id, monthStart, now),
     r.agenda(shop.id, atMinutes(today, 0, tz), atMinutes(today, 24 * 60, tz)),
+    // estoque crítico: se o banco ainda não tem o estoque, o painel segue sem o aviso
+    showStock
+      ? Promise.all([listItems(shop.id), listMoves(shop.id, new Date(now.getTime() - 200 * 86_400_000))]).catch(() => [[], []] as [StockItem[], StockMove[]])
+      : Promise.resolve([[], []] as [StockItem[], StockMove[]]),
   ]);
+  const stockStats = Object.fromEntries(stock[0].map((i) => [i.id, durationStats(stock[1].filter((m) => m.itemId === i.id), i.qty, now)]));
+  const critical = buyNow(stock[0], stockStats, now);
   const money = (n: number) => formatMoney(n, shop.currency, shop.defaultLang);
   const hours = shop.openingHours[String(weekday(today))];
   const open = hours ? toMinutes(hours.open) : 9 * 60;
@@ -85,6 +95,24 @@ export default async function Painel({ params }: { params: Promise<{ slug: strin
                 </li>
               );
             })}
+          </ul>
+        </section>
+      )}
+
+      {critical.length > 0 && (
+        <section role="alert" className="card mt-6 border-red-300 bg-red-50 dark:border-red-900 dark:bg-red-950/30">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="font-semibold text-red-800 dark:text-red-300">⚠️ Estoque baixo: comprar agora</h2>
+            <Link href={`/painel/${shop.slug}/estoque`} className="text-xs font-medium text-red-800 hover:underline dark:text-red-300">Ver reposição</Link>
+          </div>
+          <ul className="flex flex-wrap gap-2 text-sm">
+            {critical.slice(0, 8).map((i) => (
+              <li key={i.id} className="rounded-full bg-white px-3 py-1 dark:bg-neutral-900">
+                <b>{i.name}</b> · {i.qty <= 0 ? "acabou" : `${formatQty(i.qty)} ${unitLabel(i.unit, i.qty)} (mín. ${formatQty(i.minQty)})`}
+                {(() => { const d = restock(i, stockStats[i.id], now).daysLeft; return d != null && i.qty > 0 ? ` · ~${d} dias` : ""; })()}
+              </li>
+            ))}
+            {critical.length > 8 && <li className="px-1 py-1 text-neutral-600 dark:text-neutral-400">e mais {critical.length - 8}</li>}
           </ul>
         </section>
       )}

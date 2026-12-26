@@ -2,7 +2,7 @@
 // Módulo desligado some do menu do painel, da TV e do app do cliente. Os dados ficam guardados: religou, volta tudo.
 // Fica salvo em shops.modules (jsonb { chave: true/false }); chave ausente = ligado (barbearias antigas continuam iguais).
 
-export type ModuleKey = "mensagens" | "planos" | "financeiro" | "comissoes" | "shopping" | "tv" | "estilo" | "galeria";
+export type ModuleKey = "mensagens" | "planos" | "financeiro" | "comissoes" | "shopping" | "tv" | "estilo" | "galeria" | "estoque";
 
 export type Modules = Record<ModuleKey, boolean>;
 
@@ -31,6 +31,9 @@ export const MODULES: ModuleDef[] = [
   { key: "comissoes", icon: "🧮", title: "Comissões",
     description: "Comissão ou aluguel de cadeira por barbeiro, rateio dos planos e fechamento do pagamento.",
     where: "Painel → Comissões" },
+  { key: "estoque", icon: "📦", title: "Estoque de produtos",
+    description: "Entrada e saída dos produtos usados (lâminas, pomadas, coloração...), com código de barras, alerta de estoque crítico, quanto cada produto dura e gráficos de consumo.",
+    where: "Painel → Estoque e alerta no Painel" },
   { key: "shopping", icon: "🛍️", title: "Shopping de parceiros",
     description: "Aba de produtos de lojas parceiras no app, com indicação do barbeiro.",
     where: "Painel → Shopping e aba Shopping no app" },
@@ -53,12 +56,12 @@ export const PACKAGES: { key: PackageKey; title: string; description: string; mo
   {
     key: "agendamento", title: "Só agendamento",
     description: "Agenda, app do cliente e lembretes no WhatsApp. Simples e direto.",
-    modules: { mensagens: true, planos: false, financeiro: false, comissoes: false, shopping: false, tv: false, estilo: false, galeria: true },
+    modules: { mensagens: true, planos: false, financeiro: false, comissoes: false, shopping: false, tv: false, estilo: false, galeria: true, estoque: false },
   },
   {
     key: "completo", title: "Completo",
-    description: "Tudo: planos, financeiro, comissões, TV, shopping e corte ideal.",
-    modules: { mensagens: true, planos: true, financeiro: true, comissoes: true, shopping: true, tv: true, estilo: true, galeria: true },
+    description: "Tudo: planos, financeiro, comissões, estoque, TV, shopping e corte ideal.",
+    modules: { mensagens: true, planos: true, financeiro: true, comissoes: true, shopping: true, tv: true, estilo: true, galeria: true, estoque: true },
   },
 ];
 
@@ -82,6 +85,7 @@ export const SECTION_MODULE: Record<string, ModuleKey> = {
   comissoes: "comissoes",
   shopping: "shopping",
   galeria: "galeria",
+  estoque: "estoque",
 };
 
 /** A tela do painel está disponível com estes módulos? Telas da base sempre estão. */
