@@ -6,6 +6,7 @@ import { addMonths, dueAlerts, monthOf, type RevenueMethod } from "@/core/financ
 import { METHOD_LABEL, monthFinance } from "@/modules/finance/compute";
 import RevenueChart from "./RevenueChart";
 import Expenses from "./Expenses";
+import FinanceTabs from "./FinanceTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,7 @@ export default async function Financeiro({ params, searchParams }: {
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6">
+      <FinanceTabs slug={slug} month={month} active="resumo" />
       <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-wide text-neutral-500">Financeiro</p>

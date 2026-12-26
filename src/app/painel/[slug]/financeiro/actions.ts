@@ -25,7 +25,7 @@ const expenseSchema = z.object({
 }).refine((e) => (e.recurring ? e.dueDay !== null : e.dueDate !== null), { message: "Informe o vencimento." });
 
 const done = (slug: string) => {
-  revalidatePath(`/painel/${slug}/financeiro`);
+  revalidatePath(`/painel/${slug}/financeiro`, "layout");
 };
 const fail = (e: unknown): Result => ({ ok: false, error: e instanceof Error && e.message !== "not_found" ? e.message : "Conta não encontrada." });
 

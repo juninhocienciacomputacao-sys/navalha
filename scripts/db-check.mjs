@@ -231,6 +231,20 @@ await check('barbeiro não muda preço de serviço nem despesas', () => as(rafaU
   if (r.rows.length) throw new Error('mudou o preço');
   await expectError(`insert into expenses (shop_id, name, amount) values ('${SHOP}', 'x', 1)`);
 }));
+await check('extrato do caixa: barbeiro não vê nem lança; dono lança', async () => {
+  await as(rafaUser, async () => {
+    await expectError(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'out', 'Retirada', 10, '2026-12-01')`);
+  });
+  await as({ sub: owner }, async () => {
+    await db.query(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'in', 'Venda de pomada', 30, '2026-12-01')`);
+    if (await count(`select count(*)::int n from cash_entries`) !== 1) throw new Error('dono não viu o lançamento');
+  });
+  await as(rafaUser, async () => {
+    if (await count(`select count(*)::int n from cash_entries`) !== 0) throw new Error('barbeiro viu o caixa');
+  });
+  await expectError(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'sumiu', 'x', 1, '2026-12-01')`);
+  await expectError(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'in', 'x', -1, '2026-12-01')`);
+});
 await check('recepção vê a agenda de todos', () => as(recep, async () => {
   if (await count(`select count(distinct barber_id)::int n from appointments`) !== 2) throw new Error('não viu todos');
 }));

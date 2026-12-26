@@ -30,7 +30,7 @@ notify pgrst, 'reload schema';
 
 -- Conferência: tudo tem que dar o número indicado e "pode_criar" = true.
 select
-  (select count(*) from pg_tables where schemaname = 'public') as tabelas_25,
+  (select count(*) from pg_tables where schemaname = 'public') as tabelas_26,
   (select count(*) from pg_type t join pg_namespace n on n.oid = t.typnamespace where n.nspname = 'public' and t.typtype = 'e') as tipos_11,
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prokind = 'f' and p.proname in (
     'is_member','my_client_ids','busy_slots','my_phone','book_appointment','cancel_my_appointment','create_shop',

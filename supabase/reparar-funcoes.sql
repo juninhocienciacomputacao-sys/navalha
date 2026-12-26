@@ -714,6 +714,18 @@ create policy staff_update on style_looks for update using (can_section(shop_id,
 drop policy if exists staff_delete on style_looks;
 create policy staff_delete on style_looks for delete using (can_section(shop_id, 'servicos'));
 
+drop policy if exists section_select on cash_entries;
+create policy section_select on cash_entries for select using (can_section(shop_id, 'financeiro'));
+
+drop policy if exists section_insert on cash_entries;
+create policy section_insert on cash_entries for insert with check (can_section(shop_id, 'financeiro'));
+
+drop policy if exists section_update on cash_entries;
+create policy section_update on cash_entries for update using (can_section(shop_id, 'financeiro')) with check (can_section(shop_id, 'financeiro'));
+
+drop policy if exists section_delete on cash_entries;
+create policy section_delete on cash_entries for delete using (can_section(shop_id, 'financeiro'));
+
 revoke all on function book_appointment(uuid, uuid, uuid, timestamptz, text, text) from public;
 
 revoke all on function cancel_my_appointment(uuid) from public;
@@ -785,6 +797,8 @@ revoke all on function book_appointment(uuid, uuid, uuid, timestamptz, text, tex
 grant execute on function book_appointment(uuid, uuid, uuid, timestamptz, text, text) to authenticated;
 
 revoke all on function insert_default_style_looks(uuid) from public;
+
+grant select, insert, update, delete on cash_entries to authenticated;
 
 do $$
 begin
