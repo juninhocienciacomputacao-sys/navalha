@@ -8,6 +8,7 @@ import { addDays, atMinutes, dayInZone, minutesInZone } from "@/core/time";
 import { applyPayment, subscriptionStatus } from "@/core/plans";
 import { checkBookingLimit, checkPlanUse, nextUseDay, rulesOf, type BookingLimit } from "@/core/plan-rules";
 import { bookingLimitSetting } from "@/modules/settings/data";
+import { canCancel, type CancelWindow } from "@/core/cancel-window";
 import { suggestRebook } from "@/core/rebook";
 import { visitCycleDays } from "@/core/visit-cycle";
 import type { I18nText } from "@/core/types";
@@ -256,17 +257,25 @@ export async function bookAsViewer(b: ShopBundle, viewer: Viewer, p: BookAs) {
   return res;
 }
 
-export async function cancelAsViewer(viewer: Viewer, appointmentId: string): Promise<{ ok: boolean; error?: string }> {
+/**
+ * Cliente desmarca o próprio horário. Respeita o prazo da barbearia (Recursos → "Prazo para desmarcar").
+ * Com Supabase o banco confere de novo (cancel_my_appointment, 0016_cancel_window.sql).
+ */
+export async function cancelAsViewer(viewer: Viewer, appointmentId: string, window: CancelWindow, now = new Date()): Promise<{ ok: boolean; error?: string }> {
   if (viewer.kind === "guest") return { ok: false, error: "not_logged_in" };
   if (viewer.kind === "demo") {
     const a = demoSeed().appointments.find((x) => x.id === appointmentId && x.clientId === viewer.clientId);
-    if (!a || a.startsAt <= new Date() || (a.status !== "confirmed" && a.status !== "pending")) return { ok: false, error: "cannot_cancel" };
+    if (!a || a.startsAt <= now || (a.status !== "confirmed" && a.status !== "pending")) return { ok: false, error: "cannot_cancel" };
+    if (!canCancel(a.startsAt, now, window)) return { ok: false, error: "cancel_too_late" };
     a.status = "cancelled";
     return { ok: true };
   }
   const db = await supabaseServer();
+  const { data: row } = await db.from("appointments").select("starts_at").eq("id", appointmentId).maybeSingle();
+  if (row && !canCancel(new Date(row.starts_at), now, window)) return { ok: false, error: "cancel_too_late" };
   const { error } = await db.rpc("cancel_my_appointment", { p_id: appointmentId });
-  return error ? { ok: false, error: "cannot_cancel" } : { ok: true };
+  if (!error) return { ok: true };
+  return { ok: false, error: error.message?.includes("cancel_too_late") ? "cancel_too_late" : "cannot_cancel" };
 }
 
 // ---------- pagamento do plano ----------

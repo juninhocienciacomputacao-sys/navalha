@@ -12,6 +12,7 @@ import { FEATURES, withDefaults, type FeatureKey, type FeatureState } from "./fe
 import type { Modules } from "@/core/modules";
 import { demoGlobal } from "@/data/demo-global";
 import { DEFAULT_BOOKING_LIMIT, type BookingLimit } from "@/core/plan-rules";
+import { cancelWindowFrom, type CancelWindow } from "@/core/cancel-window";
 
 export interface TeamBarber {
   id: string;
@@ -431,6 +432,23 @@ export async function bookingLimitSetting(shopId: string): Promise<BookingLimit>
     maxUpcoming: Math.max(1, Number(st.config.maxUpcoming) || DEFAULT_BOOKING_LIMIT.maxUpcoming),
     onePerDay: st.config.onePerDay !== false,
   };
+}
+
+/** Prazo para o cliente desmarcar (Recursos → "Prazo para desmarcar"). O app do cliente também pode ler. */
+export async function cancelWindowSetting(shopId: string): Promise<CancelWindow> {
+  let row: { key: string; enabled: boolean; config: unknown } | undefined;
+  if (!sb()) row = demo.features.find((f) => f.key === "cancel_window");
+  else {
+    try {
+      const db = await supabaseServer();
+      const { data } = await db.from("shop_features").select("key, enabled, config").eq("shop_id", shopId).eq("key", "cancel_window").maybeSingle();
+      row = data ?? undefined;
+    } catch {
+      row = undefined; // sem conseguir ler, vale o padrão
+    }
+  }
+  const st = withDefaults(row ? [row] : []).find((f) => f.key === "cancel_window")!;
+  return cancelWindowFrom(st.enabled, st.config.hours);
 }
 
 export async function rebookSetting(shopId: string): Promise<{ on: boolean; days: number }> {

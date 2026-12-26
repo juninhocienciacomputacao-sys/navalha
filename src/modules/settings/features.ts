@@ -5,7 +5,7 @@ import type { ModuleKey } from "@/core/modules";
 
 export type FeatureKey =
   | "ai_receptionist" | "style_passport" | "autofill" | "qr_checkin" | "referral"
-  | "rebook" | "no_show_deposit" | "network" | "walk_in" | "booking_limit";
+  | "rebook" | "no_show_deposit" | "network" | "walk_in" | "booking_limit" | "cancel_window";
 
 export type FieldDef =
   | { key: string; label: string; type: "bool" }
@@ -58,6 +58,13 @@ export const FEATURES: FeatureDef[] = [
       { key: "onePerDay", label: "No máximo um horário por dia", type: "bool" },
     ],
     note: "Vale no app do cliente e também no banco de dados (não dá para furar mandando o pedido direto).",
+  },
+  {
+    key: "cancel_window", group: "agenda", title: "Prazo para desmarcar",
+    description: "O cliente só consegue desmarcar pelo app até algumas horas antes do horário. O app avisa esse prazo ao agendar e no horário marcado. Depois do prazo, só falando com a barbearia.",
+    defaultOn: true, defaults: { hours: 2 },
+    fields: [{ key: "hours", label: "Pode desmarcar até", type: "number", min: 1, max: 72, suffix: "horas antes" }],
+    note: "Vale no app do cliente e também no banco de dados. A equipe continua podendo desmarcar pela agenda.",
   },
   {
     key: "autofill", group: "agenda", title: "Agenda que se preenche sozinha",

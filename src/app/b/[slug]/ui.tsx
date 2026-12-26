@@ -7,6 +7,7 @@ import { formatMoney } from "@/core/money";
 import { fill, locale, type Dict } from "@/i18n";
 import type { BarberInfo, ShopBundle } from "@/data/types";
 import type { MyPlan } from "@/modules/client-app/types";
+import type { CancelWindow } from "@/core/cancel-window";
 
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
@@ -188,3 +189,8 @@ export function LoginCard({ L, href }: { L: Dict; href: string }) {
   );
 }
 
+/** "Você pode desmarcar pelo app até 2 horas antes do horário." */
+export function cancelRuleText(w: CancelWindow, L: Dict, key: "cancel_rule" | "cancel_rule_book" = "cancel_rule") {
+  if (!w.on || w.hours === 0) return L.cancel_rule_free;
+  return fill(L[key], { h: w.hours === 1 ? L.hour_one : fill(L.hour_many, { n: String(w.hours) }) });
+}

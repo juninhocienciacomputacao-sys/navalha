@@ -10,6 +10,8 @@ import { fill, LANGS, t, tx, type Dict } from "@/i18n";
 import type { ClientHome, MyAppointment, Viewer } from "@/modules/client-app/types";
 import type { ClientCatalog } from "@/modules/shopping/types";
 import type { BookingLimit } from "@/core/plan-rules";
+import { canCancel, cancelDeadline, type CancelWindow } from "@/core/cancel-window";
+import { dayInZone, minutesInZone } from "@/core/time";
 import { nextStepIndex } from "@/modules/client-app/style";
 import { cancelAppointment, confirmBooking } from "./actions";
 import Booking, { type BookPreset } from "./Booking";
@@ -19,7 +21,7 @@ import ShopTab from "./ShopTab";
 import GalleryScreen, { GalleryStrip } from "./Gallery";
 import type { Look } from "@/modules/gallery/types";
 import type { LookKind } from "@/modules/gallery/defaults";
-import { Avatar, Bar, BigButton, Icon, Label, LoginCard, PlanCard, Row, dayLabel, initials, shortDate, when } from "./ui";
+import { Avatar, Bar, BigButton, Icon, Label, LoginCard, PlanCard, Row, cancelRuleText, dayLabel, initials, shortDate, when } from "./ui";
 
 export type Tab = "home" | "book" | "shop" | "plan";
 type Screen = null | { k: "pay" } | { k: "style" } | { k: "project"; id: string } | { k: "gallery"; kind: LookKind; id?: string };
@@ -29,6 +31,8 @@ export interface AppProps {
   home: ClientHome | null; catalog: ClientCatalog | null; initialTab: Tab; hour: number;
   /** Limite de horários em aberto por cliente (Recursos → "Um horário por vez"). */
   limit: BookingLimit;
+  /** Prazo para o cliente desmarcar (Recursos → "Prazo para desmarcar"). */
+  cancelWindow: CancelWindow;
   /** Galeria de cortes e barbas (vazia se o módulo estiver desligado). */
   looks: Look[];
   /** Abrir direto na galeria (link "Ver no app do cliente" do painel). */
@@ -87,7 +91,7 @@ export default function ClientApp(p: AppProps) {
   } else if (tab === "book") {
     body = <Booking key={bookKey} bundle={bundle} lang={lang} today={p.today} initial={p.initial} demoAs={demoAs} loggedIn={loggedIn}
       defaultName={home?.me.name} plan={home?.plan ?? null} preset={preset} onHome={() => go("home")}
-      limit={p.limit} upcoming={home?.upcoming ?? []} onGallery={gallery ? () => openGallery() : undefined} />;
+      limit={p.limit} cancelWindow={p.cancelWindow} upcoming={home?.upcoming ?? []} onGallery={gallery ? () => openGallery() : undefined} />;
   } else if (tab === "plan" && mods.planos) {
     body = <PlanTab {...common} home={home} loginHref={loginHref} onPay={() => open({ k: "pay" })} onBook={() => book(null)} />;
   } else if (tab === "shop" && mods.shopping) {
@@ -167,6 +171,15 @@ function Home(p: AppProps & {
   const barber = (id: string) => bundle.barbers.find((b) => b.id === id);
   const svcName = (a: { serviceId: string | null; serviceName: MyAppointment["serviceName"] }) =>
     tx(bundle.services.find((s) => s.id === a.serviceId)?.name ?? a.serviceName, lang);
+  const tz = bundle.shop.timezone;
+  const win = p.cancelWindow;
+  const now = new Date();
+  /** Texto "até quando dá para desmarcar" deste horário, no fuso da barbearia. */
+  const deadlineText = (startsAt: string) => {
+    const d = cancelDeadline(new Date(startsAt), win);
+    const txt = when(dayInZone(d, tz), minutesInZone(d, tz), today, lang, L);
+    return txt.charAt(0).toLowerCase() + txt.slice(1);
+  };
   const greet = p.hour < 12 ? L.morning : p.hour < 18 ? L.afternoon : L.evening;
 
   if (!home) {
@@ -185,18 +198,29 @@ function Home(p: AppProps & {
     if (!rb) return;
     setErr("");
     start(async () => {
-      const r = await confirmBooking({ slug: bundle.shop.slug, as: p.demoAs, day: rb.day, minutes: rb.minutes, serviceId: rb.serviceId, barberId: rb.barberId, name: home!.me.name });
-      if (r.ok) setRbDone(true);
-      if (r.ok) p.onToast(`${L.booked} ${when(rb.day, rb.minutes, today, lang, L)}`);
-      else setErr((L as Record<string, string>)[r.error] ?? L.error);
+      try {
+        const r = await confirmBooking({ slug: bundle.shop.slug, as: p.demoAs, day: rb.day, minutes: rb.minutes, serviceId: rb.serviceId, barberId: rb.barberId, name: home!.me.name });
+        if (r.ok) setRbDone(true);
+        if (r.ok) p.onToast(`${L.booked} ${when(rb.day, rb.minutes, today, lang, L)}`);
+        else setErr((L as Record<string, string>)[r.error] ?? L.error);
+      } catch {
+        setErr(L.oops); // falha de rede ou versão nova do app no ar: avisa em vez de derrubar a tela
+      }
     });
   }
   function cancel(id: string) {
     setErr("");
     start(async () => {
-      const r = await cancelAppointment({ slug: bundle.shop.slug, as: p.demoAs, id });
-      setCancelId(null);
-      if (!r.ok) setErr(L.cannot_cancel);
+      try {
+        const r = await cancelAppointment({ slug: bundle.shop.slug, as: p.demoAs, id });
+        setCancelId(null);
+        if (r.ok) p.onToast(L.cancelled_ok);
+        else setErr(r.error === "cancel_too_late" ? L.cancel_too_late : L.cannot_cancel);
+      } catch {
+        // falha de rede ou versão nova do app no ar: avisa em vez de derrubar a tela
+        setCancelId(null);
+        setErr(L.oops);
+      }
     });
   }
 
@@ -255,20 +279,34 @@ function Home(p: AppProps & {
                 {a.viaPlan ? L.in_plan : L.confirmed}
               </span>
             </div>
-            {cancelId === a.id ? (
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-red-50 p-2 pl-3 text-sm dark:bg-red-950/30">
-                <span>{L.cancel_q}</span>
-                <span className="flex gap-1.5">
-                  <button onClick={() => setCancelId(null)} className="rounded-lg px-2.5 py-1.5 font-medium">{L.keep}</button>
-                  <button disabled={pending} onClick={() => cancel(a.id)} className="rounded-lg bg-red-600 px-2.5 py-1.5 font-semibold text-white disabled:opacity-50">{L.cancel_yes}</button>
-                </span>
+            {!canCancel(new Date(a.startsAt), now, win) ? (
+              <p className="mt-2 text-xs text-neutral-500">{L.cancel_closed}</p>
+            ) : cancelId === a.id ? (
+              <div className="mt-3 rounded-xl bg-red-50 p-2 pl-3 text-sm dark:bg-red-950/30">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">{L.cancel_q}</span>
+                  <span className="flex gap-1.5">
+                    <button onClick={() => setCancelId(null)} className="whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium">{L.keep}</button>
+                    <button disabled={pending} onClick={() => cancel(a.id)} className="whitespace-nowrap rounded-lg bg-red-600 px-2.5 py-1.5 font-semibold text-white disabled:opacity-50">{pending ? "…" : L.cancel_yes}</button>
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">{L.cancel_free_slot}</p>
               </div>
             ) : (
-              <button onClick={() => setCancelId(a.id)} className="mt-2 text-xs font-medium text-neutral-500 hover:text-red-600">{L.cancel}</button>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-xs text-neutral-500">{fill(L.cancel_until, { d: deadlineText(a.startsAt) })}</span>
+                <button onClick={() => { setErr(""); setCancelId(a.id); }} className="shrink-0 text-xs font-medium text-neutral-500 hover:text-red-600">{L.cancel}</button>
+              </div>
             )}
           </div>
         ))}
       </div>
+      {home.upcoming.length > 0 && (
+        <p className="mt-2 flex items-start gap-1.5 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <Icon name="clock" className="mt-px size-3.5 shrink-0" />
+          {cancelRuleText(win, L)}
+        </p>
+      )}
 
       <BigButton className="mt-4" onClick={() => p.onBook(null)}>{L.book_now}</BigButton>
 
@@ -318,3 +356,4 @@ function Home(p: AppProps & {
     </div>
   );
 }
+
