@@ -13,7 +13,8 @@ import type { MyAppointment, MyPlan } from "@/modules/client-app/types";
 import { checkBookingLimit, checkPlanUse, hasUseRules, nextUseDay, type BookingLimit, type PlanCheck } from "@/core/plan-rules";
 import { blockReason, ruleLines } from "@/modules/plans/describe";
 import { confirmBooking, loadSlots, nextFree } from "./actions";
-import { Avatar, BigButton, Icon, Label, dayLabel } from "./ui";
+import { Avatar, BigButton, Icon, Label, cancelRuleText, dayLabel } from "./ui";
+import type { CancelWindow } from "@/core/cancel-window";
 
 type Pick = { minutes: number; barberId: string } | null;
 type Step = "service" | "when" | "confirm";
@@ -42,10 +43,10 @@ function icsHref(o: { title: string; place: string; day: string; start: number; 
 }
 
 /** Agendar em 3 etapas: serviço → profissional, dia e horário → confirmar. */
-export default function Booking({ bundle, lang, today, initial, demoAs, loggedIn, defaultName, plan, preset, onHome, limit, upcoming, onGallery }: {
+export default function Booking({ bundle, lang, today, initial, demoAs, loggedIn, defaultName, plan, preset, onHome, limit, cancelWindow, upcoming, onGallery }: {
   bundle: ShopBundle; lang: Lang; today: string; initial: DaySlots; demoAs?: string; loggedIn: boolean;
   defaultName?: string; plan: MyPlan | null; preset?: BookPreset | null; onHome: () => void;
-  limit: BookingLimit; upcoming: MyAppointment[];
+  limit: BookingLimit; cancelWindow: CancelWindow; upcoming: MyAppointment[];
   /** Abre a galeria de cortes e barbas (some se o módulo estiver desligado). */
   onGallery?: () => void;
 }) {
@@ -94,7 +95,7 @@ export default function Booking({ bundle, lang, today, initial, demoAs, loggedIn
     const d = nx.day ?? day;
     setServiceId(s); setBarberId(b); setDay(d); setPick(null); setError(""); setNext(null);
     start(async () => {
-      const r = await loadSlots(shop.slug, d, s, b);
+      const r = await loadSlots(shop.slug, d, s, b).catch(() => null);
       if (r) setSlots(r);
     });
   }
@@ -121,7 +122,7 @@ export default function Booking({ bundle, lang, today, initial, demoAs, loggedIn
   const jump = (n: { day: string; minutes: number; barberId: string }) => {
     setDay(n.day); setNext(null); setPick({ minutes: n.minutes, barberId: n.barberId });
     start(async () => {
-      const r = await loadSlots(shop.slug, n.day, serviceId, barberId);
+      const r = await loadSlots(shop.slug, n.day, serviceId, barberId).catch(() => null);
       if (r) setSlots(r);
     });
     go("confirm");
@@ -133,11 +134,15 @@ export default function Booking({ bundle, lang, today, initial, demoAs, loggedIn
     // primeiro agendamento: o cadastro na barbearia nasce aqui, com o WhatsApp já confirmado e o nome completo
     if (!defaultName && !isFullName(name)) return setError(L.full_name);
     start(async () => {
-      const r = await confirmBooking({ slug: shop.slug, as: demoAs, day, minutes: pick.minutes, serviceId, barberId: pick.barberId, name: name || defaultName || "" });
-      if (r.ok) setDone({ ...pick, day });
-      else {
-        setError(r.error === "not_logged_in" ? L.loginNeeded : (L as Record<string, string>)[r.error] ?? L.error);
-        if (r.error === "slot_taken") { refresh({}); go("when"); }
+      try {
+        const r = await confirmBooking({ slug: shop.slug, as: demoAs, day, minutes: pick.minutes, serviceId, barberId: pick.barberId, name: name || defaultName || "" });
+        if (r.ok) setDone({ ...pick, day });
+        else {
+          setError(r.error === "not_logged_in" ? L.loginNeeded : (L as Record<string, string>)[r.error] ?? L.error);
+          if (r.error === "slot_taken") { refresh({}); go("when"); }
+        }
+      } catch {
+        setError(L.oops); // falha de rede ou versão nova do app no ar: avisa em vez de derrubar a tela
       }
     });
   }
@@ -425,6 +430,10 @@ export default function Booking({ bundle, lang, today, initial, demoAs, loggedIn
               <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{L[`booking_limit_${pickLimit.reason}`]}</p>
             )}
           </div>
+
+          <p className="mt-4 flex items-start gap-1.5 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+            <Icon name="clock" className="mt-px size-3.5 shrink-0" />{cancelRuleText(cancelWindow, L, "cancel_rule_book")}
+          </p>
 
           {loggedIn && !defaultName && (
             <>

@@ -5,10 +5,10 @@ import Gallery from "./Gallery";
 
 export const dynamic = "force-dynamic";
 
-/** O banco ainda não tem a tabela da galeria (a atualização 0015 não foi rodada no Supabase). */
+/** O banco ainda não tem a tabela da galeria (ou não liberou para a API): a atualização 0015 resolve. */
 const missingTable = (e: unknown) => {
   const x = e as { code?: string; message?: string } | null;
-  return x?.code === "42P01" || x?.code === "PGRST205" || x?.code === "42703" || /style_looks|has_photo/.test(x?.message ?? "");
+  return ["42P01", "PGRST205", "42703", "42501"].includes(x?.code ?? "") || /style_looks|has_photo/.test(x?.message ?? "");
 };
 
 export default async function GaleriaPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -20,13 +20,14 @@ export default async function GaleriaPage({ params }: { params: Promise<{ slug: 
     looks = await listLooks(bundle.shop.id);
   } catch (e) {
     console.error("galeria:", e);
-    return <NotReady missing={missingTable(e)} />;
+    const x = e as { code?: string; message?: string } | null;
+    return <NotReady missing={missingTable(e)} detail={[x?.code, x?.message].filter(Boolean).join(" · ").slice(0, 300)} />;
   }
   const services = bundle.services.map((s) => ({ id: s.id, name: s.name.pt }));
   return <Gallery slug={slug} looks={looks} services={services} />;
 }
 
-function NotReady({ missing }: { missing: boolean }) {
+function NotReady({ missing, detail }: { missing: boolean; detail: string }) {
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
       <p className="text-xs uppercase tracking-wide text-neutral-500">Galeria</p>
@@ -45,6 +46,7 @@ function NotReady({ missing }: { missing: boolean }) {
       ) : (
         <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-300">Tente recarregar a página em alguns segundos. Se continuar, avise o suporte.</p>
       )}
+      {detail && <p className="mt-4 break-words font-mono text-xs text-neutral-400">Detalhe técnico (mande para o suporte): {detail}</p>}
     </main>
   );
 }

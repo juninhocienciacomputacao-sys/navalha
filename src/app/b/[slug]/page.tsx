@@ -6,7 +6,7 @@ import { dayInZone } from "@/core/time";
 import { asLang } from "@/i18n";
 import { loadClientHome, resolveViewer } from "@/modules/client-app/data";
 import { clientCatalog } from "@/modules/client-app/catalog";
-import { bookingLimitSetting, rebookSetting } from "@/modules/settings/data";
+import { bookingLimitSetting, cancelWindowSetting, rebookSetting } from "@/modules/settings/data";
 import { listLooks } from "@/modules/gallery/data";
 import ClientApp, { type Tab } from "./ClientApp";
 
@@ -16,7 +16,13 @@ const TABS: Tab[] = ["home", "book", "shop", "plan"];
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const b = await repo().shopBySlug((await params).slug);
-  return { title: b ? b.shop.name : "Navalha" };
+  if (!b) return { title: "Navalha" };
+  return {
+    title: b.shop.name,
+    description: `Agende seu horário na ${b.shop.name}`,
+    manifest: `/b/${b.shop.slug}/manifest.webmanifest`,
+    appleWebApp: { capable: true, title: b.shop.name, statusBarStyle: "black-translucent" },
+  };
 }
 
 export default async function Page({ params, searchParams }: {
@@ -35,9 +41,10 @@ export default async function Page({ params, searchParams }: {
   const today = dayInZone(now, bundle.shop.timezone);
   const viewer = await resolveViewer(r, q.as);
   const mods = bundle.shop.modules;
-  const [rebook, limit] = await Promise.all([
+  const [rebook, limit, cancelWindow] = await Promise.all([
     mods.planos ? rebookSetting(bundle.shop.id) : Promise.resolve({ on: false, days: 7 }),
     bookingLimitSetting(bundle.shop.id),
+    cancelWindowSetting(bundle.shop.id),
   ]);
   const [initial, home, catalog, looks] = await Promise.all([
     daySlots(r, bundle, today, bundle.services[0].id),
@@ -52,7 +59,7 @@ export default async function Page({ params, searchParams }: {
   return (
     <ClientApp
       key={viewer.kind === "demo" ? viewer.clientId : viewer.kind}
-      bundle={bundle} lang={lang} today={today} initial={initial} viewer={viewer} home={home} catalog={catalog} initialTab={tab} limit={limit}
+      bundle={bundle} lang={lang} today={today} initial={initial} viewer={viewer} home={home} catalog={catalog} initialTab={tab} limit={limit} cancelWindow={cancelWindow}
       looks={looks} openGallery={q.gal === "1"}
       hour={Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: bundle.shop.timezone }).format(now))}
     />

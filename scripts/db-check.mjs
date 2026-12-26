@@ -231,6 +231,20 @@ await check('barbeiro não muda preço de serviço nem despesas', () => as(rafaU
   if (r.rows.length) throw new Error('mudou o preço');
   await expectError(`insert into expenses (shop_id, name, amount) values ('${SHOP}', 'x', 1)`);
 }));
+await check('extrato do caixa: barbeiro não vê nem lança; dono lança', async () => {
+  await as(rafaUser, async () => {
+    await expectError(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'out', 'Retirada', 10, '2026-12-01')`);
+  });
+  await as({ sub: owner }, async () => {
+    await db.query(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'in', 'Venda de pomada', 30, '2026-12-01')`);
+    if (await count(`select count(*)::int n from cash_entries`) !== 1) throw new Error('dono não viu o lançamento');
+  });
+  await as(rafaUser, async () => {
+    if (await count(`select count(*)::int n from cash_entries`) !== 0) throw new Error('barbeiro viu o caixa');
+  });
+  await expectError(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'sumiu', 'x', 1, '2026-12-01')`);
+  await expectError(`insert into cash_entries (shop_id, kind, description, amount, on_date) values ('${SHOP}', 'in', 'x', -1, '2026-12-01')`);
+});
 await check('recepção vê a agenda de todos', () => as(recep, async () => {
   if (await count(`select count(distinct barber_id)::int n from appointments`) !== 2) throw new Error('não viu todos');
 }));
@@ -347,6 +361,23 @@ await check('horário cancelado libera o limite', async () => {
   await limit(false);
 });
 
+await check('cliente não desmarca depois do prazo da barbearia', async () => {
+  await limit(false);
+  const win = (cfg) => db.exec(`insert into shop_features (shop_id, key, enabled, config) values ('${SHOP}', 'cancel_window', true, '${JSON.stringify(cfg)}')
+    on conflict (shop_id, key) do update set enabled = true, config = excluded.config`);
+  await win({ hours: 72 });
+  await as(novo, async () => {
+    const r = await bookWith(RAFA, atT(2, '10:00'));   // daqui a uns 2 dias: dentro das 72 horas
+    await expectMsg(/cancel_too_late/, () => db.query('select cancel_my_appointment($1)', [r.rows[0].id]));
+  });
+  await win({ hours: 2 });
+  await as(novo, async () => {
+    const r = await bookWith(RAFA, atT(3, '10:00'));
+    await db.query('select cancel_my_appointment($1)', [r.rows[0].id]);
+  });
+  await db.exec(`delete from shop_features where shop_id = '${SHOP}' and key = 'cancel_window'`);
+});
+
 const PLAN = '50000000-0000-0000-0000-000000000002';
 const priceOf = async (barber, t) => {
   const r = await bookWith(barber, t);
@@ -411,6 +442,55 @@ await check('só a equipe com acesso a Serviços muda a galeria', async () => {
   });
   await expectError(`insert into style_looks (shop_id, kind, name, photo) values ('${SHOP}', 'cut', '{"pt":"X"}', 'http://foto.com/x.jpg')`);
   await expectError(`insert into style_looks (shop_id, kind, name) values ('${SHOP}', 'tattoo', '{"pt":"X"}')`);
+});
+
+// ---------- estoque (0017) ----------
+// dentro de as() um erro estraga a transação: cada tentativa que deve falhar roda num savepoint
+const refused = async (re, fn) => {
+  await db.exec('savepoint t');
+  try { await fn(); } catch (e) { await db.exec('rollback to savepoint t'); if (re && !re.test(e.message)) throw new Error(`erro inesperado: ${e.message}`); return; }
+  throw new Error(`deveria ter falhado: ${fn}`);
+};
+await check('estoque: entrada, saída e contagem mudam a quantidade; saída maior que o estoque é recusada', () => as({ sub: owner }, async () => {
+  const it = (await db.query(`insert into stock_items (shop_id, name, category, unit, barcode, min_qty, cost, qty) values ('${SHOP}', 'Coloração fator 6', 'quimica', 'tubo', '7891234500042', 2, 16.9, 99) returning id, qty`)).rows[0];
+  if (Number(it.qty) !== 0) throw new Error('produto novo tem que começar em zero');
+  const mv = (kind, qty, extra = '') => db.query(`insert into stock_moves (shop_id, item_id, kind, qty${extra ? ', ' + extra.split('=')[0] : ''}) values ('${SHOP}', '${it.id}', '${kind}', ${qty}${extra ? ', ' + extra.split('=')[1] : ''}) returning delta, qty_after, reason, unit_cost`);
+  const a = (await mv('in', 5, 'unit_cost=18')).rows[0];
+  if (Number(a.qty_after) !== 5 || a.reason !== 'compra' || Number(a.unit_cost) !== 18) throw new Error(JSON.stringify(a));
+  const b = (await mv('out', 2)).rows[0];
+  if (Number(b.delta) !== -2 || Number(b.qty_after) !== 3 || b.reason !== 'uso' || Number(b.unit_cost) !== 18) throw new Error(JSON.stringify(b));
+  await refused(/stock_not_enough/, () => mv('out', 4));
+  await refused(/stock_qty_zero/, () => mv('in', 0));
+  const c = (await mv('adjust', 1)).rows[0];
+  if (Number(c.delta) !== -2 || Number(c.qty_after) !== 1) throw new Error(JSON.stringify(c));
+  const now = (await db.query(`select qty, cost from stock_items where id = '${it.id}'`)).rows[0];
+  if (Number(now.qty) !== 1 || Number(now.cost) !== 18) throw new Error(JSON.stringify(now));
+  await refused(/stock_qty_by_moves/, () => db.query(`update stock_items set qty = 50 where id = '${it.id}'`));
+  await db.query(`update stock_items set min_qty = 3 where id = '${it.id}'`);
+  await refused(null, () => db.query(`insert into stock_items (shop_id, name, barcode) values ('${SHOP}', 'Repetido', '7891234500042')`));
+  await refused(null, () => db.query(`insert into stock_items (shop_id, name, category) values ('${SHOP}', 'X', 'armas')`));
+  if ((await db.query(`update stock_moves set qty = 1 returning id`)).rows.length) throw new Error('editou movimento');
+}));
+await check('estoque: só quem tem a tela Estoque vê e mexe; padrão inclui o gerente', async () => {
+  const defaults = (await db.query(`select access_defaults() d`)).rows[0].d;
+  if (!defaults.manager.sections.includes('estoque') || defaults.barber.sections.includes('estoque')) throw new Error(JSON.stringify(defaults));
+  await as({ sub: '00000000-0000-0000-0000-000000000098', phone: '5500000000000' }, async () => {
+    await refused(null, () => db.query(`insert into stock_items (shop_id, name) values ('${SHOP}', 'Intruso')`));
+    if ((await db.query(`select count(*)::int n from stock_items`)).rows[0].n !== 0) throw new Error('estranho viu');
+  });
+  await as({ sub: owner }, async () => {
+    const id = (await db.query(`insert into stock_items (shop_id, name) values ('${SHOP}', 'Pomada') returning id`)).rows[0].id;
+    await db.query(`insert into stock_moves (shop_id, item_id, kind, qty) values ('${SHOP}', '${id}', 'in', 3)`);
+    // produto de outra barbearia não aceita movimento por esta
+    await refused(/not_found|row-level/, () => db.query(`insert into stock_moves (shop_id, item_id, kind, qty) values ('10000000-0000-0000-0000-000000000002', '${id}', 'in', 3)`));
+    await db.query(`delete from stock_moves`); // sem regra de apagar: não apaga nada
+    const left = (await db.query(`select count(*)::int n from stock_moves where item_id = '${id}'`)).rows[0].n;
+    if (left !== 1) throw new Error('movimento foi apagado');
+  });
+  await as(rafaUser, async () => {
+    if ((await db.query(`select my_access('${SHOP}') a`)).rows[0].a?.sections?.includes('estoque')) return; // dono liberou: nada a conferir
+    await refused(null, () => db.query(`insert into stock_items (shop_id, name) values ('${SHOP}', 'Do barbeiro')`));
+  });
 });
 
 await check('arquivo de reparo recria funções sem mexer nos dados (e roda duas vezes)', async () => {

@@ -2,6 +2,11 @@ import type { I18nText, Lang } from "@/core/types";
 
 const dict = {
   pt: {
+    cancel_rule: "Você pode desmarcar pelo app até {h} antes do horário.", cancel_rule_free: "Você pode desmarcar pelo app até a hora do atendimento.",
+    cancel_rule_book: "Importante: se precisar desmarcar, faça pelo app até {h} antes do horário. Depois disso, só falando com a barbearia.",
+    cancel_until: "Pode desmarcar até {d}", cancel_closed: "O prazo para desmarcar pelo app já passou. Fale com a barbearia.",
+    cancel_too_late: "Passou o prazo para desmarcar pelo app. Fale com a barbearia.", cancel_free_slot: "O horário fica livre para outra pessoa.",
+    cancelled_ok: "Horário desmarcado.", hour_one: "1 hora", hour_many: "{n} horas", oops: "Algo deu errado. Atualize a página e tente de novo.", reload: "Atualizar",
     // agendamento em etapas
     step_service: "O que vamos fazer hoje?", step_when: "Quando fica bom?", step_confirm: "Confira e confirme",
     part_morning: "Manhã", part_afternoon: "Tarde", part_night: "Noite", change: "Trocar",
@@ -76,6 +81,11 @@ const dict = {
     shop_featured: "Indicado pela barbearia", photo_error: "Não deu para abrir essa foto. Tente outra (JPG ou PNG).", no_photo_consent: "Autorize o uso da foto para continuar.",
   },
   en: {
+    cancel_rule: "You can cancel in the app up to {h} before your booking.", cancel_rule_free: "You can cancel in the app up to the time of your booking.",
+    cancel_rule_book: "Important: if you need to cancel, do it in the app up to {h} before your booking. After that, please contact the shop.",
+    cancel_until: "You can cancel until {d}", cancel_closed: "The time to cancel in the app has passed. Please contact the shop.",
+    cancel_too_late: "It's too late to cancel in the app. Please contact the shop.", cancel_free_slot: "The slot becomes free for someone else.",
+    cancelled_ok: "Booking cancelled.", hour_one: "1 hour", hour_many: "{n} hours", oops: "Something went wrong. Refresh the page and try again.", reload: "Refresh",
     step_service: "What are we doing today?", step_when: "When works for you?", step_confirm: "Review and confirm",
     part_morning: "Morning", part_afternoon: "Afternoon", part_night: "Evening", change: "Change",
     next_free: "Next free time", next_free_sub: "{d} at {t}", see_it: "See", searching_next: "Looking for the next free time…",
@@ -147,6 +157,11 @@ const dict = {
     shop_featured: "Recommended by the shop", photo_error: "Couldn't open that photo. Try another one (JPG or PNG).", no_photo_consent: "Allow the use of your photo to continue.",
   },
   es: {
+    cancel_rule: "Puedes cancelar en la app hasta {h} antes del turno.", cancel_rule_free: "Puedes cancelar en la app hasta la hora del turno.",
+    cancel_rule_book: "Importante: si necesitas cancelar, hazlo en la app hasta {h} antes del turno. Después, solo hablando con la barbería.",
+    cancel_until: "Puedes cancelar hasta {d}", cancel_closed: "Ya pasó el plazo para cancelar en la app. Habla con la barbería.",
+    cancel_too_late: "Ya pasó el plazo para cancelar en la app. Habla con la barbería.", cancel_free_slot: "El turno queda libre para otra persona.",
+    cancelled_ok: "Turno cancelado.", hour_one: "1 hora", hour_many: "{n} horas", oops: "Algo salió mal. Actualiza la página e inténtalo de nuevo.", reload: "Actualizar",
     step_service: "¿Qué hacemos hoy?", step_when: "¿Cuándo te queda bien?", step_confirm: "Revisa y confirma",
     part_morning: "Mañana", part_afternoon: "Tarde", part_night: "Noche", change: "Cambiar",
     next_free: "Próximo horario libre", next_free_sub: "{d} a las {t}", see_it: "Ver", searching_next: "Buscando el próximo horario libre…",

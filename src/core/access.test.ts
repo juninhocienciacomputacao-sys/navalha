@@ -43,7 +43,9 @@ describe("níveis de acesso", () => {
   });
 
   it("o padrão do banco (access_defaults) é igual ao do app", () => {
-    const sql = fs.readFileSync("supabase/migrations/0012_team_access.sql", "utf8");
+    // vale a última migração que redefine a função
+    const dir = "supabase/migrations";
+    const sql = fs.readdirSync(dir).sort().map((f) => fs.readFileSync(`${dir}/${f}`, "utf8")).filter((x) => x.includes("function access_defaults()")).pop()!;
     const json = sql.match(/create or replace function access_defaults\(\)[\s\S]*?select '(\{.*?\})'::jsonb/)?.[1];
     expect(json).toBeTruthy();
     expect(JSON.parse(json!)).toEqual(DEFAULT_ACCESS);
