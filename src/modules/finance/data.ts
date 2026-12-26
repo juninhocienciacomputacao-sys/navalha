@@ -162,13 +162,13 @@ export async function loadActivity(b: ShopBundle, from: Date, to: Date): Promise
   const [appts, pays, subs] = await Promise.all([
     fetchAll<ApptRow>((f, t) => db.from("appointments")
       .select("id, barber_id, service_id, starts_at, price, subscription_id, client_id, walk_in_name")
-      .eq("shop_id", b.shop.id).eq("status", "done").gte("starts_at", iso(since)).lt("starts_at", iso(to)).order("starts_at").range(f, t)),
+      .eq("shop_id", b.shop.id).eq("status", "done").gte("starts_at", iso(since)).lt("starts_at", iso(to)).order("starts_at").order("id").range(f, t)),
     fetchAll<PayRow>((f, t) => db.from("payments")
       .select("id, amount, method, subscription_id, appointment_id, paid_at, created_at")
       .eq("shop_id", b.shop.id).eq("status", "paid")
       .or(`and(paid_at.gte.${iso(since)},paid_at.lt.${iso(to)}),and(paid_at.is.null,created_at.gte.${iso(since)},created_at.lt.${iso(to)})`)
-      .order("created_at").range(f, t)),
-    fetchAll<SubRow>((f, t) => db.from("subscriptions").select("id, plan_id, period_start, sold_by_barber_id").eq("shop_id", b.shop.id).range(f, t)),
+      .order("created_at").order("id").range(f, t)),
+    fetchAll<SubRow>((f, t) => db.from("subscriptions").select("id, plan_id, period_start, sold_by_barber_id").eq("shop_id", b.shop.id).order("id").range(f, t)),
   ]);
   const visits = appts.map((a) => ({
     id: a.id, barberId: a.barber_id, serviceId: a.service_id, servicePrice: prices.get(a.service_id) ?? Number(a.price), price: Number(a.price),
@@ -257,7 +257,7 @@ export async function listExpenses(b: ShopBundle): Promise<Expense[]> {
   const db = await supabaseServer();
   const rows = await fetchAll<ExpenseRow>((f, t) => db.from("expenses")
     .select("id, name, category, kind, amount, recurring, due_day, due_date, starts_on, paid_at, paid_through, notes")
-    .eq("shop_id", b.shop.id).order("created_at").range(f, t));
+    .eq("shop_id", b.shop.id).order("created_at").order("id").range(f, t));
   return rows.map((e) => ({
     id: e.id, name: e.name, category: e.category, kind: e.kind, amount: Number(e.amount), recurring: e.recurring, dueDay: e.due_day,
     dueDate: e.due_date, startsOn: e.starts_on, paidOn: e.paid_at ? dayInZone(new Date(e.paid_at), b.shop.timezone) : null,

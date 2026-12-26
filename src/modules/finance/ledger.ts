@@ -49,7 +49,7 @@ export async function listCashEntries(b: ShopBundle, from: string, to: string): 
   if (!sb()) return demoEntries(b).filter((e) => e.day >= from && e.day <= to).map((e) => ({ ...e }));
   const db = await supabaseServer();
   const rows = await fetchAll<EntryRow>((f, t) => db.from("cash_entries").select("id, kind, description, category, amount, on_date")
-    .eq("shop_id", b.shop.id).gte("on_date", from).lte("on_date", to).order("on_date").order("created_at").range(f, t));
+    .eq("shop_id", b.shop.id).gte("on_date", from).lte("on_date", to).order("on_date").order("created_at").order("id").range(f, t));
   return rows.map((r) => ({ id: r.id, kind: r.kind, description: r.description, category: r.category, amount: Number(r.amount), day: r.on_date }));
 }
 
