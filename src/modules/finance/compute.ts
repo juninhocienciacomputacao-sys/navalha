@@ -9,7 +9,7 @@ import { getRules, listExpenses, listPayouts, loadActivity, payBarbers, type Act
 
 export const rangeDates = (r: DayRange, tz: string) => ({ from: atMinutes(r.start, 0, tz), to: atMinutes(addDays(r.end, 1), 0, tz) });
 
-function statementsFor(act: Activity, barbers: PayBarber[], stored: StoredRules, range: DayRange, tz: string) {
+export function statementsFor(act: Activity, barbers: PayBarber[], stored: StoredRules, range: DayRange, tz: string) {
   const { from, to } = rangeDates(range, tz);
   return barbers.map((br) => ({
     barber: br,
