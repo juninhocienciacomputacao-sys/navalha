@@ -10,7 +10,7 @@ const out = [
   "grant usage, select on all sequences in schema public to anon, authenticated;",
 ];
 // colunas novas (com "if not exists"): trazem um banco antigo para a versão atual
-out.push(...(src.match(/^alter table \w+ add column if not exists[\s\S]*?;/gm) ?? []));
+out.push(...(src.match(/^alter table \w+ add column if not exists[\s\S]*?;(?=[ \t]*(?:--[^\n]*)?$)/gm) ?? []));
 const fns = src.match(/^create or replace function[\s\S]*?\bas \$\$[\s\S]*?\$\$;/gm) ?? [];
 out.push(...fns);
 // políticas removidas de vez (ex.: a vitrine da equipe saiu da tabela em 0019): vêm antes dos pares abaixo

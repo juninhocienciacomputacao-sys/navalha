@@ -1416,6 +1416,15 @@ create table if not exists style_looks (
   sort int not null default 0,
   updated_at timestamptz not null default now()
 );
+-- Quem rodou um rascunho antigo desta migração ficou com a tabela sem algumas colunas
+-- ("create table if not exists" não mexe numa tabela que já existe): completa aqui.
+alter table style_looks add column if not exists description jsonb;
+alter table style_looks add column if not exists art text check (art is null or art ~ '^[a-z0-9-]{1,60}$');
+alter table style_looks add column if not exists photo text check (photo is null or (length(photo) <= 400000 and photo ~ '^data:image/(jpeg|png|webp);base64,'));
+alter table style_looks add column if not exists has_photo boolean generated always as (photo is not null) stored;
+alter table style_looks add column if not exists service_id uuid references services(id) on delete set null;
+alter table style_looks add column if not exists sort int not null default 0;
+alter table style_looks add column if not exists updated_at timestamptz not null default now();
 create index if not exists style_looks_shop on style_looks (shop_id, kind, sort);
 
 -- Projetos novos do Supabase podem não liberar tabelas novas para a API sozinhos: libera aqui (as regras abaixo continuam valendo).

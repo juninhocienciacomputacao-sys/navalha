@@ -40,6 +40,20 @@ alter table plans add column if not exists max_subscribers int;
 
 alter table plans add column if not exists tagline text;
 
+alter table style_looks add column if not exists description jsonb;
+
+alter table style_looks add column if not exists art text check (art is null or art ~ '^[a-z0-9-]{1,60}$');
+
+alter table style_looks add column if not exists photo text check (photo is null or (length(photo) <= 400000 and photo ~ '^data:image/(jpeg|png|webp);base64,'));
+
+alter table style_looks add column if not exists has_photo boolean generated always as (photo is not null) stored;
+
+alter table style_looks add column if not exists service_id uuid references services(id) on delete set null;
+
+alter table style_looks add column if not exists sort int not null default 0;
+
+alter table style_looks add column if not exists updated_at timestamptz not null default now();
+
 create or replace function is_member(target uuid, roles member_role[] default null)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
