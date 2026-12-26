@@ -1,13 +1,13 @@
 // Níveis de acesso da equipe: o que cada nível vê no painel e quanto da agenda enxerga.
 // O dono sempre vê tudo. Os outros níveis seguem o que o dono escolheu (ou o padrão abaixo).
-// O banco repete o mesmo padrão em access_defaults() (migração 0012); um teste confere que os dois batem.
+// O banco repete o mesmo padrão em access_defaults() (migração 0012, atualizada na 0017); um teste confere que os dois batem.
 
 export type StaffRole = "owner" | "manager" | "reception" | "barber";
 export type Level = Exclude<StaffRole, "owner">;
 
 /** Telas do painel que o dono pode liberar ou esconder. A Agenda é de todos e não entra aqui. */
 export type SectionKey =
-  | "painel" | "clientes" | "planos" | "financeiro" | "comissoes" | "equipe" | "servicos" | "mensagens" | "shopping" | "recursos";
+  | "painel" | "clientes" | "planos" | "financeiro" | "comissoes" | "estoque" | "equipe" | "servicos" | "mensagens" | "shopping" | "recursos";
 
 /**
  * Quanto da agenda o nível enxerga:
@@ -48,6 +48,7 @@ export const MENU: { key: SectionKey | "agenda"; href: string; label: string; ic
   { key: "planos", href: "/planos", label: "Planos", icon: "🎟️", hint: "vender, renovar e cancelar planos" },
   { key: "financeiro", href: "/financeiro", label: "Financeiro", icon: "💰", hint: "faturamento e despesas" },
   { key: "comissoes", href: "/comissoes", label: "Comissões", icon: "🧮", hint: "regras e pagamentos de comissão de todos" },
+  { key: "estoque", href: "/estoque", label: "Estoque", icon: "📦", hint: "entrada e saída de produtos e alerta de estoque crítico" },
   { key: "equipe", href: "/equipe", label: "Equipe", icon: "💈", hint: "cadastro dos barbeiros e desempenho de cada um" },
   { key: "servicos", href: "/servicos", label: "Serviços", icon: "✂️", hint: "preços e tempos dos serviços" },
   { key: "mensagens", href: "/mensagens", label: "Mensagens", icon: "💬", hint: "textos dos lembretes automáticos" },
@@ -65,7 +66,7 @@ export const AGENDA_LABEL: Record<AgendaScope, { label: string; hint: string }> 
 
 /** Padrão de quem nunca mexeu nos acessos. Igual a access_defaults() no banco. */
 export const DEFAULT_ACCESS: Record<Level, LevelAccess> = {
-  manager: { sections: ["painel", "clientes", "planos", "financeiro", "comissoes", "equipe", "servicos", "mensagens", "shopping", "recursos"], agenda: "all" },
+  manager: { sections: ["painel", "clientes", "planos", "financeiro", "comissoes", "estoque", "equipe", "servicos", "mensagens", "shopping", "recursos"], agenda: "all" },
   reception: { sections: ["clientes", "planos"], agenda: "all" },
   barber: { sections: [], agenda: "own_free" },
 };
